@@ -1,8 +1,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.orchestrator import OrchestratorAgent
 from app.api.deps import get_current_user, get_openai, get_orchestrator, get_storage
 from app.application.auth_service import ProfileService
 from app.application.resume_service import ResumeService
@@ -12,6 +14,7 @@ from app.domain.schemas import (
     CandidateProfileOut,
     ConfirmFactRequest,
     OnboardingRequest,
+    ProfileUpdateRequest,
     ProjectOut,
     ResumeOut,
     ResumeUploadResponse,
@@ -20,9 +23,15 @@ from app.domain.schemas import (
 from app.infrastructure.database import get_db
 from app.infrastructure.openai_client import OpenAIClient
 from app.infrastructure.storage import ObjectStorage
-from app.agents.orchestrator import OrchestratorAgent
 
 router = APIRouter(tags=["profile"])
+
+
+def _profile_out(profile, user: User) -> CandidateProfileOut:
+    data = CandidateProfileOut.model_validate(profile)
+    return data.model_copy(
+        update={"email": user.email, "full_name": user.full_name}
+    )
 
 
 @router.post("/onboarding", response_model=CandidateProfileOut)
@@ -32,7 +41,8 @@ async def complete_onboarding(
     db: AsyncSession = Depends(get_db),
 ):
     service = ProfileService(db)
-    return await service.complete_onboarding(user.id, body)
+    profile = await service.complete_onboarding(user.id, body)
+    return _profile_out(profile, user)
 
 
 @router.get("/profile", response_model=CandidateProfileOut)
@@ -42,9 +52,24 @@ async def get_profile(
 ):
     service = ProfileService(db)
     try:
-        return await service.get_profile(user.id)
+        profile = await service.get_profile(user.id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _profile_out(profile, user)
+
+
+@router.patch("/profile", response_model=CandidateProfileOut)
+async def update_profile(
+    body: ProfileUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = ProfileService(db)
+    try:
+        profile = await service.update_profile(user, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _profile_out(profile, user)
 
 
 @router.get("/profile/skills", response_model=list[SkillOut])
@@ -130,3 +155,29 @@ async def list_resumes(
 ):
     service = ResumeService(db, storage, orchestrator, openai)
     return await service.list_resumes(user.id)
+
+
+@router.get("/resumes/{resume_id}/download")
+async def download_original_resume(
+    resume_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    storage: ObjectStorage = Depends(get_storage),
+    orchestrator: OrchestratorAgent = Depends(get_orchestrator),
+    openai: OpenAIClient = Depends(get_openai),
+):
+    service = ResumeService(db, storage, orchestrator, openai)
+    try:
+        data, filename, content_type = await service.download_resume(user.id, resume_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Download failed: {exc}") from exc
+
+    return Response(
+        content=data,
+        media_type=content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )

@@ -159,6 +159,11 @@ class JobService:
             confirmed_facts=confirmed,
         )
 
+        # Persist recommendations inside keyword_analysis (no schema migration)
+        analysis = dict(match.keyword_analysis or {})
+        analysis["recommendations"] = match.recommendations
+        match.keyword_analysis = analysis
+
         # Persist requirement statuses
         reqs = await self.db.execute(
             select(JobRequirement).where(JobRequirement.job_id == job.id)

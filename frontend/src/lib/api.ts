@@ -67,7 +67,42 @@ export const authApi = {
 };
 
 export const profileApi = {
-  get: () => api<Record<string, unknown>>("/profile"),
+  get: () =>
+    api<{
+      id: string;
+      user_id: string;
+      email?: string;
+      full_name?: string | null;
+      github_url?: string | null;
+      preferred_job_titles: string[];
+      preferred_locations: string[];
+      work_preference: string;
+      seniority?: string | null;
+      preferred_industries: string[];
+      languages: string[];
+      companies_to_follow: string[];
+      personal_info: {
+        full_name?: string;
+        email?: string;
+        phone?: string;
+        address?: string;
+        location?: string;
+        linkedin_url?: string;
+        linkedin?: string;
+        github_url?: string;
+        website?: string;
+        portfolio_url?: string;
+      };
+      summary_en?: string | null;
+      summary_he?: string | null;
+      structured_profile: Record<string, unknown>;
+      onboarding_completed: boolean;
+    }>("/profile"),
+  update: (data: Record<string, unknown>) =>
+    api<Record<string, unknown>>("/profile", {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
   onboarding: (data: Record<string, unknown>) =>
     api("/onboarding", { method: "POST", body: JSON.stringify(data) }),
   uploadResume: async (language: "en" | "he", file: File) => {
@@ -79,8 +114,47 @@ export const profileApi = {
       body: form,
     });
   },
-  listResumes: () => api<unknown[]>("/resumes"),
-  skills: () => api<Array<{ id: string; name: string; evidence_source: string }>>("/profile/skills"),
+  listResumes: () =>
+    api<
+      Array<{
+        id: string;
+        language: string;
+        original_filename: string;
+        content_type: string;
+        is_original: boolean;
+        created_at: string;
+      }>
+    >("/resumes"),
+  downloadResume: async (resumeId: string, fallbackName = "resume.pdf") => {
+    const token = getToken();
+    const res = await fetch(`${API_URL}/api/v1/resumes/${resumeId}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const body = await res.json();
+        detail = body.detail || JSON.stringify(body);
+      } catch {
+        /* ignore */
+      }
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^"]+)"?/.exec(disposition);
+    const filename = match?.[1] || fallbackName;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  skills: () =>
+    api<Array<{ id: string; name: string; evidence_source: string }>>(
+      "/profile/skills"
+    ),
 };
 
 export const jobsApi = {
@@ -101,9 +175,155 @@ export const jobsApi = {
         matched: number;
         missing: number;
         unknown: number;
+        atomic_required?: string[];
+        recommendations?: Record<string, unknown>;
+      };
+      recommendations?: {
+        summary_he?: string;
+        summary_en?: string;
+        learn?: Array<{
+          skill: string;
+          priority: string;
+          why: string;
+          action: string;
+        }>;
+        do_now?: string[];
+        confirm_if_true?: string[];
+        matched_strengths?: string[];
+        priority_gaps?: string[];
       };
       job?: Record<string, unknown>;
     }>(`/jobs/${jobId}/match`, { method: "POST" }),
+  tailor: (
+    jobId: string,
+    payload: {
+      language?: string;
+      exclude_terms?: string[];
+      add_claims?: string[];
+      user_answers?: Record<string, string>;
+      revision_notes?: string;
+      persist?: boolean;
+    } = {}
+  ) =>
+    api<{
+      version_id: string | null;
+      tailored: {
+        status: string;
+        language: string;
+        resume: {
+          summary: string;
+          skills: Array<{ name: string; evidence_source: string }>;
+          experience: Array<{
+            company: string;
+            title: string;
+            start_date: string;
+            end_date: string;
+            achievements: string[];
+          }>;
+          projects: Array<{
+            name: string;
+            description: string;
+            bullets: string[];
+            technologies: string[];
+          }>;
+          education: Array<{ institution: string; degree: string; field: string }>;
+          languages: string[];
+        };
+        job_fit_map: Array<{ requirement: string; status: string; notes?: string }>;
+        pending_questions: Array<{
+          id: string;
+          topic: string;
+          question: string;
+          related_requirement: string;
+        }>;
+        suggested_resume_gaps: Array<{
+          requirement: string;
+          why_it_helps: string;
+          ask_user: string;
+        }>;
+        match_improvements: Array<{
+          requirement: string;
+          how_addressed: string;
+          section: string;
+        }>;
+        differences: Array<{
+          section: string;
+          before: string;
+          after: string;
+          change_reason: string;
+        }>;
+        clarification_question: {
+          id: string;
+          topic: string;
+          question: string;
+        } | null;
+        notes_to_user: string;
+        excluded_terms: string[];
+      };
+    }>(`/jobs/${jobId}/tailor`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  downloadPdf: async (versionId: string) => {
+    const token = getToken();
+    const res = await fetch(
+      `${API_URL}/api/v1/resume-versions/${versionId}/pdf`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }
+    );
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const body = await res.json();
+        detail = body.detail || JSON.stringify(body);
+      } catch {
+        /* ignore */
+      }
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^"]+)"?/.exec(disposition);
+    const filename = match?.[1] || "tailored_resume.pdf";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  listVersions: () =>
+    api<
+      Array<{
+        id: string;
+        job_id: string | null;
+        version_label: string;
+        status: string | null;
+        generated_at: string;
+        content: {
+          status?: string;
+          language?: string;
+          resume?: {
+            summary?: string;
+            skills?: Array<{ name: string }>;
+          };
+          notes_to_user?: string;
+          differences?: Array<{ section: string }>;
+        };
+        differences: Record<string, unknown> | unknown[];
+      }>
+    >("/resume-versions"),
+  getVersion: (versionId: string) =>
+    api<{
+      id: string;
+      job_id: string | null;
+      version_label: string;
+      status: string | null;
+      generated_at: string;
+      content: Record<string, unknown>;
+      differences: Record<string, unknown> | unknown[];
+    }>(`/resume-versions/${versionId}`),
 };
 
 export const dashboardApi = {

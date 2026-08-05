@@ -81,3 +81,66 @@ def test_score_is_deterministic():
     b = calculate_match_score(**kwargs)
     assert a.score == b.score
     assert a.breakdown == b.breakdown
+
+
+def test_sentence_requirements_match_atomic_skills():
+    """JD often stores long requirement sentences — score against tech tokens."""
+    result = calculate_match_score(
+        required_skills=[
+            "Strong hands-on experience with JavaScript/TypeScript, React, Node.js, MongoDB and/or MySQL, RESTful APIs, and cloud platforms (GCP or AWS).",
+            "Experience with infrastructure or automation tooling such as Terraform (or equivalent IaC/automation tools).",
+            "Clear communicator who collaborates effectively with both technical and non-technical stakeholders.",
+        ],
+        preferred_skills=[],
+        technologies=[
+            "Node.js",
+            "React",
+            "MongoDB",
+            "MySQL",
+            "GCP",
+            "JavaScript",
+            "TypeScript",
+            "RESTful APIs",
+            "AWS",
+            "Terraform",
+        ],
+        job_seniority="mid",
+        job_location="Tel Aviv",
+        job_description="Full Stack Developer SaaS",
+        candidate_skills=[
+            "JavaScript (ES6+)",
+            "React",
+            "Node.js",
+            "MongoDB",
+            "REST APIs",
+            "SQL",
+            "Git",
+            "Express",
+        ],
+        candidate_seniority="mid",
+        years_experience=3,
+        project_technologies=[["React", "Node.js", "MongoDB"]],
+        has_education=True,
+        candidate_languages=["English", "Hebrew"],
+        preferred_locations=["Tel Aviv"],
+        work_preference="hybrid",
+        confirmed_facts=[],
+    )
+    assert result.score >= 6.0
+    assert result.keyword_analysis["matched"] >= 5
+    assert result.recommendations["matched_strengths"]
+    assert "learn" in result.recommendations
+    assert "Terraform" in result.recommendations["priority_gaps"] or any(
+        "Terraform" in x.get("skill", "") for x in result.recommendations["learn"]
+    )
+
+
+def test_java_does_not_false_match_javascript_sentence():
+    assert not skills_match(
+        ["Java"],
+        "Strong hands-on experience with JavaScript/TypeScript and React.",
+    )
+    assert skills_match(
+        ["JavaScript"],
+        "Strong hands-on experience with JavaScript/TypeScript and React.",
+    )

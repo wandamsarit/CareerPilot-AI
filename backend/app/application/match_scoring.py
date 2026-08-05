@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from app.infrastructure.documents import normalize_skill, skills_match
+from app.infrastructure.documents import (
+    extract_atomic_skills,
+    normalize_skill,
+    skills_match,
+)
 
 
 WEIGHTS = {
@@ -18,6 +22,20 @@ WEIGHTS = {
     "location": 0.05,
 }
 
+# Soft-skill / non-learnable requirement patterns — recommend practice, not a course
+_SOFT_PATTERNS = (
+    "ownership",
+    "accountability",
+    "communicat",
+    "collaborat",
+    "team-oriented",
+    "critical thinker",
+    "product-aware",
+    "customer-focused",
+    "ambiguity",
+    "assertive",
+)
+
 
 @dataclass
 class MatchResult:
@@ -25,12 +43,53 @@ class MatchResult:
     breakdown: dict[str, float]
     explanation: str
     keyword_analysis: dict[str, Any] = field(default_factory=dict)
+    recommendations: dict[str, Any] = field(default_factory=dict)
 
 
 def _ratio(matched: int, total: int) -> float:
     if total <= 0:
         return 1.0  # no requirements → full credit for that dimension
     return matched / total
+
+
+def _is_sentence_requirement(text: str) -> bool:
+    return len(text.strip()) > 40 or text.count(" ") >= 4
+
+
+def normalize_requirement_pool(
+    required_skills: list[str],
+    preferred_skills: list[str],
+    technologies: list[str],
+) -> tuple[list[str], list[str]]:
+    """
+    Return (required_atomic, preferred_atomic).
+    When JD requirements are long sentences, prefer technologies + extracted tokens
+    so scoring compares skill-to-skill instead of skill-to-paragraph.
+    """
+    sentence_reqs = [r for r in required_skills if _is_sentence_requirement(r)]
+    short_reqs = [r for r in required_skills if not _is_sentence_requirement(r)]
+
+    if sentence_reqs:
+        extracted = extract_atomic_skills(required_skills + preferred_skills)
+        required_atomic = list(
+            dict.fromkeys(short_reqs + list(technologies or []) + extracted)
+        )
+    else:
+        required_atomic = list(dict.fromkeys(required_skills + list(technologies or [])))
+
+    preferred_atomic = list(
+        dict.fromkeys(
+            [p for p in preferred_skills if not _is_sentence_requirement(p)]
+            + extract_atomic_skills(
+                [p for p in preferred_skills if _is_sentence_requirement(p)]
+            )
+        )
+    )
+    # Drop preferred items already covered in required
+    preferred_atomic = [
+        p for p in preferred_atomic if not skills_match(required_atomic, p)
+    ]
+    return required_atomic, preferred_atomic
 
 
 def classify_keywords(
@@ -41,7 +100,6 @@ def classify_keywords(
     confirmed_facts: list[str],
 ) -> dict[str, Any]:
     """Classify each requirement as matched | unknown | missing."""
-    known = set(normalize_skill(s) for s in candidate_skills)
     facts = set(normalize_skill(f) for f in confirmed_facts)
     results: list[dict[str, str]] = []
 
@@ -65,9 +123,6 @@ def classify_keywords(
                 }
             )
         else:
-            # Unknown: AI must ask before declaring missing if skill is ambiguous
-            # For deterministic Phase 1: mark clearly unmatched as missing,
-            # and near-miss / related terms as unknown via simple heuristic.
             results.append(
                 {
                     "requirement": skill,
@@ -123,7 +178,6 @@ def score_experience(
     cand_rank = seniority_rank.get((candidate_seniority or "").lower(), 0)
 
     if years_experience is not None:
-        # Rough mapping: years → rank proxy
         if years_experience < 1:
             cand_rank = max(cand_rank, 0)
         elif years_experience < 3:
@@ -199,6 +253,152 @@ def score_location(
     return 0.5
 
 
+def _is_soft_requirement(text: str) -> bool:
+    lower = text.lower()
+    return any(p in lower for p in _SOFT_PATTERNS)
+
+
+def build_recommendations(
+    *,
+    score: float,
+    required_atomic: list[str],
+    preferred_atomic: list[str],
+    original_requirements: list[str],
+    candidate_skills: list[str],
+    keyword_analysis: dict[str, Any],
+) -> dict[str, Any]:
+    """Actionable 'what to learn / do' plan for this specific job."""
+    missing_tech = [
+        s for s in required_atomic if not skills_match(candidate_skills, s)
+    ]
+    # Dedupe alias duplicates (My-SQL / MySQL)
+    deduped: list[str] = []
+    for s in missing_tech:
+        if not skills_match(deduped, s):
+            deduped.append(s)
+    missing_tech = deduped
+    missing_preferred = [
+        s for s in preferred_atomic if not skills_match(candidate_skills, s)
+    ]
+    matched_tech = [s for s in required_atomic if skills_match(candidate_skills, s)]
+    matched_deduped: list[str] = []
+    for s in matched_tech:
+        if not skills_match(matched_deduped, s):
+            matched_deduped.append(s)
+    matched_tech = matched_deduped
+
+    learn: list[dict[str, str]] = []
+    for skill in missing_tech[:8]:
+        learn.append(
+            {
+                "skill": skill,
+                "priority": "high",
+                "why": f"Required for this role and not evidenced in your profile yet.",
+                "action": (
+                    f"Learn {skill} with a small production-style project, "
+                    f"then confirm it in CareerPilot so it can appear on tailored resumes."
+                ),
+            }
+        )
+    for skill in missing_preferred[:4]:
+        learn.append(
+            {
+                "skill": skill,
+                "priority": "medium",
+                "why": "Preferred by the employer — strengthens your match.",
+                "action": f"Add a focused project or course using {skill}.",
+            }
+        )
+
+    do_now: list[str] = []
+    if matched_tech:
+        do_now.append(
+            "Tailor your resume to lead with: "
+            + ", ".join(matched_tech[:6])
+            + " — these already match the job."
+        )
+    if missing_tech:
+        do_now.append(
+            "Fill evidence gaps for: "
+            + ", ".join(missing_tech[:5])
+            + " (learn, project, or confirm if you already used them)."
+        )
+    soft = [r for r in original_requirements if _is_soft_requirement(r)]
+    if soft:
+        do_now.append(
+            "Prepare STAR stories that prove ownership, communication, and "
+            "end-to-end delivery — this JD emphasizes soft/ownership skills."
+        )
+    do_now.append(
+        "Use Resume Tailoring so the summary and skill order mirror this JD "
+        "without inventing experience."
+    )
+    if score < 6:
+        do_now.append(
+            "Consider applying after closing 1–2 high-priority skill gaps, "
+            "or highlight transferable evidence (related stacks) in the tailor step."
+        )
+    elif score >= 7.5:
+        do_now.append(
+            "Strong fit — tailor + apply soon, and prepare interview answers "
+            "around your strongest overlapping tech."
+        )
+
+    confirm: list[str] = []
+    for item in keyword_analysis.get("items", []):
+        if item.get("status") == "missing" and not _is_sentence_requirement(
+            item.get("requirement", "")
+        ):
+            confirm.append(item["requirement"])
+
+    return {
+        "summary_he": _he_summary(score, matched_tech, missing_tech),
+        "summary_en": _en_summary(score, matched_tech, missing_tech),
+        "learn": learn,
+        "do_now": do_now,
+        "confirm_if_true": confirm[:6],
+        "matched_strengths": matched_tech[:10],
+        "priority_gaps": missing_tech[:8],
+    }
+
+
+def _en_summary(score: float, matched: list[str], missing: list[str]) -> str:
+    if score >= 7.5:
+        return (
+            f"Strong match ({score}/10). Lead with {', '.join(matched[:4]) or 'your core stack'}. "
+            f"{('Close gaps in ' + ', '.join(missing[:3]) + '.') if missing else 'Apply with a tailored resume.'}"
+        )
+    if score >= 5:
+        return (
+            f"Partial match ({score}/10). You already cover {', '.join(matched[:4]) or 'some areas'}. "
+            f"Prioritize learning/confirming: {', '.join(missing[:4]) or 'remaining gaps'}."
+        )
+    return (
+        f"Low match ({score}/10). Focus learning on {', '.join(missing[:5]) or 'core required skills'} "
+        "before heavy application volume — or tailor only if you can honestly evidence overlap."
+    )
+
+
+def _he_summary(score: float, matched: list[str], missing: list[str]) -> str:
+    if score >= 7.5:
+        return (
+            f"התאמה חזקה ({score}/10). הדגישי בקורות החיים: "
+            f"{', '.join(matched[:4]) or 'הסטאק המרכזי שלך'}. "
+            f"{('להשלים: ' + ', '.join(missing[:3]) + '.') if missing else 'מומלץ להתאים קורות חיים ולהגיש.'}"
+        )
+    if score >= 5:
+        return (
+            f"התאמה חלקית ({score}/10). כבר יש לך: "
+            f"{', '.join(matched[:4]) or 'חלק מהדרישות'}. "
+            f"כדאי ללמוד/לאשר: {', '.join(missing[:4]) or 'את הפערים שנותרו'}."
+        )
+    return (
+        f"התאמה נמוכה ({score}/10). מומלץ להתמקד בלמידת "
+        f"{', '.join(missing[:5]) or 'הכישורים הנדרשים'} "
+        "לפני הגשות מרובות — או להתאים קורות חיים רק אם יש ראיות אמיתיות לחפיפה."
+    )
+
+
 def calculate_match_score(
     *,
     required_skills: list[str],
@@ -218,14 +418,22 @@ def calculate_match_score(
     confirmed_facts: list[str],
     required_languages: Optional[list[str]] = None,
 ) -> MatchResult:
+    required_atomic, preferred_atomic = normalize_requirement_pool(
+        required_skills, preferred_skills, technologies
+    )
+
     req_score, req_matched, req_total = score_required_skills(
-        required_skills, candidate_skills
+        required_atomic, candidate_skills
     )
     tech_score, tech_matched, tech_total = score_technical_skills(
-        technologies, preferred_skills, candidate_skills
+        list(dict.fromkeys(list(technologies or []) + required_atomic)),
+        preferred_atomic,
+        candidate_skills,
     )
     exp_score = score_experience(job_seniority, candidate_seniority, years_experience)
-    proj_score = score_projects(technologies or required_skills, project_technologies)
+    proj_score = score_projects(
+        required_atomic or list(technologies or []), project_technologies
+    )
     edu_mentions = bool(
         job_description
         and any(
@@ -256,14 +464,25 @@ def calculate_match_score(
         + lang_score * WEIGHTS["languages"]
         + loc_score * WEIGHTS["location"]
     )
-    # Scale to 1–10
     score = round(max(1.0, min(10.0, weighted * 10)), 1)
 
     keyword_analysis = classify_keywords(
-        required_skills=required_skills,
-        preferred_skills=preferred_skills,
+        required_skills=required_atomic,
+        preferred_skills=preferred_atomic,
         candidate_skills=candidate_skills,
         confirmed_facts=confirmed_facts,
+    )
+    keyword_analysis["atomic_required"] = required_atomic
+    keyword_analysis["atomic_preferred"] = preferred_atomic
+    keyword_analysis["original_requirement_count"] = len(required_skills)
+
+    recommendations = build_recommendations(
+        score=score,
+        required_atomic=required_atomic,
+        preferred_atomic=preferred_atomic,
+        original_requirements=required_skills,
+        candidate_skills=candidate_skills,
+        keyword_analysis=keyword_analysis,
     )
 
     explanation = (
@@ -284,4 +503,5 @@ def calculate_match_score(
         breakdown=breakdown,
         explanation=explanation,
         keyword_analysis=keyword_analysis,
+        recommendations=recommendations,
     )

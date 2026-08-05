@@ -11,6 +11,7 @@ from app.agents.evidence import EvidenceAgent
 from app.agents.job_analyzer import JobAnalyzerAgent
 from app.agents.orchestrator import OrchestratorAgent
 from app.agents.resume_parser import ResumeParserAgent
+from app.agents.resume_tailoring import ResumeTailoringAgent
 from app.domain.models import User
 from app.infrastructure.database import get_db
 from app.infrastructure.openai_client import OpenAIClient
@@ -43,10 +44,12 @@ def get_orchestrator(
 ) -> OrchestratorAgent:
     global _orchestrator
     if _orchestrator is None:
+        evidence = EvidenceAgent()
         _orchestrator = OrchestratorAgent(
             resume_parser=ResumeParserAgent(openai),
             job_analyzer=JobAnalyzerAgent(openai),
-            evidence=EvidenceAgent(),
+            evidence=evidence,
+            resume_tailoring=ResumeTailoringAgent(openai=openai, evidence=evidence),
         )
     return _orchestrator
 

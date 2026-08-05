@@ -17,7 +17,7 @@ from app.domain.models import (
     WorkPreference,
     SeniorityLevel,
 )
-from app.domain.schemas import OnboardingRequest
+from app.domain.schemas import OnboardingRequest, ProfileUpdateRequest
 from app.infrastructure.security import (
     create_access_token,
     create_refresh_token,
@@ -72,6 +72,85 @@ class ProfileService:
         profile = result.scalar_one_or_none()
         if not profile:
             raise ValueError("Profile not found")
+        return profile
+
+    async def update_profile(
+        self, user: User, data: ProfileUpdateRequest
+    ) -> CandidateProfile:
+        profile = await self.get_profile(user.id)
+
+        if data.full_name is not None:
+            user.full_name = data.full_name.strip() or None
+        if data.email is not None:
+            new_email = str(data.email).lower().strip()
+            if new_email != user.email:
+                existing = await self.db.execute(
+                    select(User).where(User.email == new_email, User.id != user.id)
+                )
+                if existing.scalar_one_or_none():
+                    raise ValueError("Email already in use")
+                user.email = new_email
+
+        personal = dict(profile.personal_info or {})
+        field_map = {
+            "phone": data.phone,
+            "address": data.address,
+            "location": data.location,
+            "linkedin_url": data.linkedin_url,
+            "website": data.website,
+            "portfolio_url": data.portfolio_url,
+        }
+        for key, value in field_map.items():
+            if value is not None:
+                personal[key] = value.strip()
+        if data.full_name is not None:
+            personal["full_name"] = data.full_name.strip()
+        if data.email is not None:
+            personal["email"] = str(data.email).lower().strip()
+        if data.github_url is not None:
+            personal["github_url"] = data.github_url.strip()
+            profile.github_url = data.github_url.strip() or None
+        if data.linkedin_url is not None:
+            personal["linkedin"] = data.linkedin_url.strip()
+
+        profile.personal_info = personal
+
+        if data.summary_en is not None:
+            profile.summary_en = data.summary_en.strip() or None
+        if data.summary_he is not None:
+            profile.summary_he = data.summary_he.strip() or None
+        if data.preferred_job_titles is not None:
+            profile.preferred_job_titles = data.preferred_job_titles
+        if data.preferred_locations is not None:
+            profile.preferred_locations = data.preferred_locations
+        if data.preferred_industries is not None:
+            profile.preferred_industries = data.preferred_industries
+        if data.languages is not None:
+            profile.languages = data.languages
+        if data.companies_to_follow is not None:
+            profile.companies_to_follow = data.companies_to_follow
+        if data.work_preference is not None:
+            try:
+                profile.work_preference = WorkPreference(data.work_preference)
+            except ValueError:
+                pass
+        if data.seniority is not None:
+            if data.seniority == "":
+                profile.seniority = None
+            else:
+                try:
+                    profile.seniority = SeniorityLevel(data.seniority)
+                except ValueError:
+                    pass
+
+        # Keep structured_profile personal_info in sync for PDF/tailoring fallbacks
+        structured = dict(profile.structured_profile or {})
+        structured["personal_info"] = personal
+        if data.summary_en is not None:
+            structured["summary_en"] = data.summary_en.strip()
+        profile.structured_profile = structured
+
+        await self.db.flush()
         return profile
 
     async def complete_onboarding(

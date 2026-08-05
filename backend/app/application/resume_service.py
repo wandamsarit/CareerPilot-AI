@@ -128,3 +128,15 @@ class ResumeService:
             select(Resume).where(Resume.user_id == user_id).order_by(Resume.created_at)
         )
         return list(result.scalars().all())
+
+    async def download_resume(
+        self, user_id: UUID, resume_id: UUID
+    ) -> tuple[bytes, str, str]:
+        result = await self.db.execute(
+            select(Resume).where(Resume.id == resume_id, Resume.user_id == user_id)
+        )
+        resume = result.scalar_one_or_none()
+        if not resume:
+            raise ValueError("Resume not found")
+        data = self.storage.download(resume.storage_key)
+        return data, resume.original_filename, resume.content_type

@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base import AgentContext, AgentResult, BaseAgent
 from app.agents.evidence import EvidenceAgent
 from app.agents.job_analyzer import JobAnalyzerAgent
 from app.agents.resume_parser import ResumeParserAgent
-from app.application.match_scoring import calculate_match_score
+from app.agents.resume_tailoring import ResumeTailoringAgent
 
 
 class OrchestratorAgent(BaseAgent):
@@ -22,11 +19,15 @@ class OrchestratorAgent(BaseAgent):
         resume_parser: ResumeParserAgent,
         job_analyzer: JobAnalyzerAgent,
         evidence: EvidenceAgent,
+        resume_tailoring: ResumeTailoringAgent | None = None,
     ) -> None:
         super().__init__()
         self.resume_parser = resume_parser
         self.job_analyzer = job_analyzer
         self.evidence = evidence
+        self.resume_tailoring = resume_tailoring or ResumeTailoringAgent(
+            evidence=evidence
+        )
 
     async def parse_resume(
         self, ctx: AgentContext, *, text: str, language: str
@@ -60,6 +61,9 @@ class OrchestratorAgent(BaseAgent):
             confirmed_facts=confirmed_facts,
         )
 
+    async def tailor_resume(self, ctx: AgentContext, **kwargs: Any) -> AgentResult:
+        return await self.resume_tailoring.run(ctx, **kwargs)
+
     async def run(self, ctx: AgentContext, **kwargs: Any) -> AgentResult:
         action = kwargs.get("action", "health")
         if action == "health":
@@ -70,8 +74,11 @@ class OrchestratorAgent(BaseAgent):
                         self.resume_parser.name,
                         self.job_analyzer.name,
                         self.evidence.name,
+                        self.resume_tailoring.name,
                         self.name,
                     ]
                 },
             )
+        if action == "tailor":
+            return await self.tailor_resume(ctx, **kwargs)
         return AgentResult(success=False, errors=[f"Unknown action: {action}"])

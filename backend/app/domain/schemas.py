@@ -52,6 +52,29 @@ class OnboardingRequest(BaseModel):
     companies_to_follow: list[str] = Field(default_factory=list)
 
 
+class ProfileUpdateRequest(BaseModel):
+    """Editable contact + preference fields for the profile page."""
+
+    full_name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    github_url: Optional[str] = None
+    website: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    summary_en: Optional[str] = None
+    summary_he: Optional[str] = None
+    preferred_job_titles: Optional[list[str]] = None
+    preferred_locations: Optional[list[str]] = None
+    work_preference: Optional[str] = None
+    seniority: Optional[str] = None
+    preferred_industries: Optional[list[str]] = None
+    languages: Optional[list[str]] = None
+    companies_to_follow: Optional[list[str]] = None
+
+
 class CandidateProfileOut(ORMModel):
     id: UUID
     user_id: UUID
@@ -70,6 +93,9 @@ class CandidateProfileOut(ORMModel):
     onboarding_completed: bool
     created_at: datetime
     updated_at: datetime
+    # Convenience fields from User (filled by API)
+    email: Optional[EmailStr] = None
+    full_name: Optional[str] = None
 
 
 class SkillOut(ORMModel):
@@ -176,6 +202,7 @@ class JobMatchOut(BaseModel):
     breakdown: MatchScoreBreakdown
     explanation: str
     keyword_analysis: dict
+    recommendations: dict = Field(default_factory=dict)
     job: Optional[JobOut] = None
 
 
@@ -230,3 +257,30 @@ class DashboardStats(BaseModel):
     new_relevant_jobs: int
     recent_resume_versions: int
     frequent_missing_skills: list[dict[str, Any]]
+
+
+# ── Resume Tailoring ──────────────────────────────────────────────────────────
+
+
+class TailorResumeRequest(BaseModel):
+    language: str = "en"
+    exclude_terms: list[str] = Field(default_factory=list)
+    add_claims: list[str] = Field(default_factory=list)
+    user_answers: dict[str, str] = Field(default_factory=dict)
+    revision_notes: str = ""
+    persist: bool = True
+
+
+class ResumeVersionOut(BaseModel):
+    id: UUID
+    job_id: Optional[UUID] = None
+    version_label: str
+    status: Optional[str] = None
+    generated_at: datetime
+    content: dict[str, Any] = Field(default_factory=dict)
+    differences: dict[str, Any] = Field(default_factory=dict)
+
+
+class TailorResumeResponse(BaseModel):
+    version_id: Optional[UUID] = None
+    tailored: dict[str, Any]

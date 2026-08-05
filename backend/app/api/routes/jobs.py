@@ -70,5 +70,6 @@ async def match_job(
         breakdown=MatchScoreBreakdown(**match.breakdown),
         explanation=match.explanation,
         keyword_analysis=match.keyword_analysis,
+        recommendations=(match.keyword_analysis or {}).get("recommendations") or {},
         job=JobOut.model_validate(job),
     )

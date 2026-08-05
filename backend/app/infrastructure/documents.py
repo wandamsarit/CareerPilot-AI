@@ -69,11 +69,40 @@ def skill_aliases(skill: str) -> set[str]:
         "ml": {"machine learning", "ml"},
         "machine learning": {"ml", "machine learning"},
         "ai": {"artificial intelligence", "ai"},
+        "mysql": {"mysql", "my-sql", "my sql"},
+        "my-sql": {"mysql", "my-sql"},
+        "rest": {"rest", "restful", "rest api", "rest apis", "restful apis"},
+        "restful": {"rest", "restful", "rest api", "rest apis"},
+        "rest apis": {"rest", "restful", "rest api", "rest apis", "restful apis"},
+        "rest api": {"rest", "restful", "rest api", "rest apis"},
+        "mongodb": {"mongodb", "mongo"},
+        "mongo": {"mongodb", "mongo"},
+        "gcp": {"gcp", "google cloud", "google cloud platform"},
+        "google cloud": {"gcp", "google cloud"},
+        "c#": {"c#", "csharp", "c sharp", ".net"},
+        "csharp": {"c#", "csharp", ".net"},
+        ".net": {".net", "dotnet", "c#", "csharp"},
+        "express": {"express", "express.js", "expressjs"},
+        "express.js": {"express", "express.js"},
+        "javascript (es6+)": {"javascript", "js", "javascript (es6+)", "es6"},
         "ci/cd": {"cicd", "ci/cd", "ci-cd"},
     }
     if s in mapping:
         aliases |= mapping[s]
+    # Also strip parenthetical qualifiers: "JavaScript (ES6+)" → javascript
+    base = re.sub(r"\([^)]*\)", "", s).strip()
+    if base and base != s:
+        aliases.add(base)
+        if base in mapping:
+            aliases |= mapping[base]
     return aliases
+
+
+def _token_in_text(token: str, text: str) -> bool:
+    """Substring match with word-ish boundaries (avoid java∈javascript)."""
+    if not token or len(token) < 2:
+        return False
+    return re.search(rf"(?<![a-z0-9.#+]){re.escape(token)}(?![a-z0-9.#+])", text) is not None
 
 
 def skills_match(candidate_skills: list[str], required: str) -> bool:
@@ -81,4 +110,68 @@ def skills_match(candidate_skills: list[str], required: str) -> bool:
     for skill in candidate_skills:
         if skill_aliases(skill) & required_aliases:
             return True
+    # Long JD sentences: treat as match if any evidenced skill appears inside
+    if len(required.strip()) > 40 or required.count(" ") >= 3:
+        req_norm = normalize_skill(required)
+        for skill in candidate_skills:
+            for alias in skill_aliases(skill):
+                if _token_in_text(alias, req_norm):
+                    return True
+            if _token_in_text(normalize_skill(skill), req_norm):
+                return True
     return False
+
+
+# Common tech tokens used to explode sentence-style requirements into atomic skills
+_ATOMIC_TECH = [
+    "javascript", "typescript", "react", "react.js", "reactjs", "node.js", "nodejs",
+    "node", "mongodb", "mysql", "postgresql", "postgres", "sql", "aws", "gcp",
+    "azure", "docker", "kubernetes", "k8s", "terraform", "rest", "restful",
+    "graphql", "python", "java", "c#", ".net", "express", "next.js", "vue",
+    "angular", "redis", "kafka", "ci/cd", "linux", "git",
+]
+
+
+def extract_atomic_skills(texts: list[str]) -> list[str]:
+    """Pull concrete skill tokens out of long requirement sentences."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for text in texts:
+        if not text:
+            continue
+        # Short items are already skill-like
+        if len(text.strip()) <= 40 and text.count(" ") <= 2:
+            key = normalize_skill(text)
+            if key and key not in seen:
+                seen.add(key)
+                found.append(text.strip())
+            continue
+        lower = normalize_skill(text)
+        for token in _ATOMIC_TECH:
+            if token not in seen and _token_in_text(token, lower):
+                # Prefer canonical display names
+                display = {
+                    "nodejs": "Node.js",
+                    "node": "Node.js",
+                    "node.js": "Node.js",
+                    "reactjs": "React",
+                    "react.js": "React",
+                    "postgres": "PostgreSQL",
+                    "postgresql": "PostgreSQL",
+                    "mysql": "MySQL",
+                    "mongodb": "MongoDB",
+                    "javascript": "JavaScript",
+                    "typescript": "TypeScript",
+                    "restful": "REST APIs",
+                    "rest": "REST APIs",
+                    "k8s": "Kubernetes",
+                    "gcp": "GCP",
+                    "aws": "AWS",
+                    "ci/cd": "CI/CD",
+                }.get(token, token.title() if token.islower() else token)
+                seen.add(token)
+                # Also mark aliases as seen
+                for a in skill_aliases(token):
+                    seen.add(a)
+                found.append(display)
+    return found
