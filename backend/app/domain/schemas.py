@@ -1,0 +1,232 @@
+from datetime import date, datetime
+from typing import Any, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class UserOut(ORMModel):
+    id: UUID
+    email: EmailStr
+    full_name: Optional[str]
+    is_active: bool
+    is_verified: bool
+    created_at: datetime
+
+
+# ── Onboarding / Profile ──────────────────────────────────────────────────────
+
+
+class OnboardingRequest(BaseModel):
+    github_url: Optional[str] = None
+    preferred_job_titles: list[str] = Field(default_factory=list)
+    preferred_locations: list[str] = Field(default_factory=list)
+    work_preference: str = "any"
+    seniority: Optional[str] = None
+    preferred_industries: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    companies_to_follow: list[str] = Field(default_factory=list)
+
+
+class CandidateProfileOut(ORMModel):
+    id: UUID
+    user_id: UUID
+    github_url: Optional[str]
+    preferred_job_titles: list
+    preferred_locations: list
+    work_preference: str
+    seniority: Optional[str]
+    preferred_industries: list
+    languages: list
+    companies_to_follow: list
+    personal_info: dict
+    summary_en: Optional[str]
+    summary_he: Optional[str]
+    structured_profile: dict
+    onboarding_completed: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillOut(ORMModel):
+    id: UUID
+    name: str
+    category: Optional[str]
+    proficiency: Optional[str]
+    years: Optional[float]
+    evidence_source: str
+    user_confirmed: bool
+
+
+class ProjectOut(ORMModel):
+    id: UUID
+    name: str
+    description: Optional[str]
+    technologies: list
+    url: Optional[str]
+    evidence_source: str
+    user_confirmed: bool
+
+
+class CandidateFactOut(ORMModel):
+    id: UUID
+    category: str
+    key: str
+    value: str
+    evidence_source: str
+    user_confirmed: bool
+    confidence: float
+
+
+class ConfirmFactRequest(BaseModel):
+    confirmed: bool
+    value: Optional[str] = None
+
+
+# ── Resume ────────────────────────────────────────────────────────────────────
+
+
+class ResumeOut(ORMModel):
+    id: UUID
+    language: str
+    original_filename: str
+    content_type: str
+    is_original: bool
+    parsed_data: dict
+    created_at: datetime
+
+
+class ResumeUploadResponse(BaseModel):
+    resume: ResumeOut
+    message: str
+
+
+# ── Job ───────────────────────────────────────────────────────────────────────
+
+
+class JobAnalyzeRequest(BaseModel):
+    url: Optional[str] = None
+    description: Optional[str] = None
+
+
+class JobOut(ORMModel):
+    id: UUID
+    company: str
+    title: str
+    location: Optional[str]
+    url: str
+    description: Optional[str]
+    responsibilities: list
+    required_skills: list
+    preferred_skills: list
+    seniority: Optional[str]
+    keywords: list
+    technologies: list
+    structured_data: dict
+    published_at: Optional[datetime]
+    first_seen_at: datetime
+    source_name: Optional[str]
+    created_at: datetime
+
+
+class KeywordClassification(BaseModel):
+    requirement: str
+    status: str  # matched | unknown | missing
+    evidence: Optional[str] = None
+
+
+class MatchScoreBreakdown(BaseModel):
+    required_skills: float
+    technical_skills: float
+    experience: float
+    projects: float
+    education: float
+    languages: float
+    location: float
+
+
+class JobMatchOut(BaseModel):
+    id: UUID
+    job_id: UUID
+    score: float
+    breakdown: MatchScoreBreakdown
+    explanation: str
+    keyword_analysis: dict
+    job: Optional[JobOut] = None
+
+
+# ── Applications (Phase 3 scaffold) ───────────────────────────────────────────
+
+
+class ApplicationCreate(BaseModel):
+    job_id: Optional[UUID] = None
+    resume_version_id: Optional[UUID] = None
+    application_date: Optional[date] = None
+    job_title: str
+    company: str
+    location: Optional[str] = None
+    job_url: Optional[str] = None
+    match_score: Optional[float] = None
+    notes: Optional[str] = None
+    status: str = "draft"
+    source: Optional[str] = None
+    next_follow_up_date: Optional[date] = None
+    recruiter_contact: Optional[str] = None
+    interview_date: Optional[datetime] = None
+    result: Optional[str] = None
+    published_date: Optional[datetime] = None
+    first_seen_date: Optional[datetime] = None
+
+
+class ApplicationOut(ORMModel):
+    id: UUID
+    job_title: str
+    company: str
+    location: Optional[str]
+    job_url: Optional[str]
+    match_score: Optional[float]
+    notes: Optional[str]
+    status: str
+    source: Optional[str]
+    application_date: Optional[date]
+    next_follow_up_date: Optional[date]
+    recruiter_contact: Optional[str]
+    interview_date: Optional[datetime]
+    result: Optional[str]
+    created_at: datetime
+
+
+# ── Dashboard ─────────────────────────────────────────────────────────────────
+
+
+class DashboardStats(BaseModel):
+    active_applications: int
+    avg_match_score: Optional[float]
+    upcoming_interviews: int
+    new_relevant_jobs: int
+    recent_resume_versions: int
+    frequent_missing_skills: list[dict[str, Any]]

@@ -1,0 +1,24 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #070b14;
+  --fg: #f4f7fb;
+  --accent: #1a9b8e;
+  --signal: #e8a838;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(26, 155, 142, 0.35);
+}

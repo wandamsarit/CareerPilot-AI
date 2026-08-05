@@ -1,0 +1,19 @@
+John Doe
+john.doe@example.com | +972-50-1234567 | Tel Aviv, Israel
+
+Summary
+Backend engineer with experience building APIs and data services.
+
+Skills
+Python, FastAPI, Django, PostgreSQL, Docker, React, TypeScript, AWS
+
+Experience
+Backend Engineer, Acme Ltd (2020 - 2024)
+- Built REST APIs with FastAPI and PostgreSQL
+- Containerized services with Docker
+
+Education
+B.Sc. Computer Science, Tel Aviv University
+
+Languages
+English, Hebrew
