@@ -33,10 +33,14 @@ async def dashboard(
 ):
     active_statuses = [
         ApplicationStatus.APPLIED,
-        ApplicationStatus.SCREENING,
-        ApplicationStatus.INTERVIEW,
+        ApplicationStatus.RECRUITER_CONTACT,
+        ApplicationStatus.PHONE_SCREEN,
+        ApplicationStatus.TECHNICAL_INTERVIEW,
+        ApplicationStatus.HOME_ASSIGNMENT,
+        ApplicationStatus.FINAL_INTERVIEW,
         ApplicationStatus.OFFER,
-        ApplicationStatus.DRAFT,
+        ApplicationStatus.PREPARING,
+        ApplicationStatus.SAVED,
     ]
     active_q = await db.execute(
         select(func.count())
@@ -44,6 +48,7 @@ async def dashboard(
         .where(
             Application.user_id == user.id,
             Application.status.in_(active_statuses),
+            Application.deleted_at.is_(None),
         )
     )
     avg_q = await db.execute(
@@ -55,6 +60,7 @@ async def dashboard(
         .where(
             Application.user_id == user.id,
             Application.interview_date.is_not(None),
+            Application.deleted_at.is_(None),
         )
     )
     versions_q = await db.execute(

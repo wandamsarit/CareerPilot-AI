@@ -23,6 +23,20 @@ class UserLogin(BaseModel):
     password: str
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+    reset_token: Optional[str] = None
+
+
+class ResetPasswordRequest(BaseModel):
+    reset_token: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
@@ -209,17 +223,25 @@ class JobMatchOut(BaseModel):
 # ── Applications (Phase 3 scaffold) ───────────────────────────────────────────
 
 
+APPLICATION_STATUSES = {
+    "saved", "preparing", "applied", "recruiter_contact", "phone_screen",
+    "technical_interview", "home_assignment", "final_interview", "offer",
+    "rejected", "withdrawn", "closed",
+}
+
+
 class ApplicationCreate(BaseModel):
     job_id: Optional[UUID] = None
     resume_version_id: Optional[UUID] = None
-    application_date: Optional[date] = None
-    job_title: str
-    company: str
+    application_date: date
+    job_title: str = Field(min_length=1, max_length=512)
+    company: str = Field(min_length=1, max_length=255)
     location: Optional[str] = None
     job_url: Optional[str] = None
-    match_score: Optional[float] = None
+    match_score: Optional[float] = Field(default=None, ge=1, le=10)
+    match_score_100: Optional[float] = Field(default=None, ge=0, le=100)
     notes: Optional[str] = None
-    status: str = "draft"
+    status: str = Field(default="applied", pattern="^(saved|preparing|applied|recruiter_contact|phone_screen|technical_interview|home_assignment|final_interview|offer|rejected|withdrawn|closed)$")
     source: Optional[str] = None
     next_follow_up_date: Optional[date] = None
     recruiter_contact: Optional[str] = None
@@ -227,24 +249,78 @@ class ApplicationCreate(BaseModel):
     result: Optional[str] = None
     published_date: Optional[datetime] = None
     first_seen_date: Optional[datetime] = None
+    allow_duplicate: bool = False
+
+
+class ApplicationUpdate(BaseModel):
+    application_date: Optional[date] = None
+    job_title: Optional[str] = Field(default=None, min_length=1, max_length=512)
+    company: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    location: Optional[str] = None
+    job_url: Optional[str] = None
+    notes: Optional[str] = None
+    source: Optional[str] = None
+    resume_version_id: Optional[UUID] = None
+    next_follow_up_date: Optional[date] = None
+    recruiter_contact: Optional[str] = None
+    interview_date: Optional[datetime] = None
+    result: Optional[str] = None
+
+
+class ApplicationStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(saved|preparing|applied|recruiter_contact|phone_screen|technical_interview|home_assignment|final_interview|offer|rejected|withdrawn|closed)$")
+    note: Optional[str] = None
+
+
+class ApplicationStatusHistoryOut(ORMModel):
+    id: UUID
+    previous_status: Optional[str]
+    new_status: str
+    note: Optional[str]
+    changed_at: datetime
 
 
 class ApplicationOut(ORMModel):
     id: UUID
+    job_id: Optional[UUID]
+    resume_version_id: Optional[UUID]
     job_title: str
     company: str
     location: Optional[str]
     job_url: Optional[str]
     match_score: Optional[float]
+    match_score_100: Optional[float]
     notes: Optional[str]
     status: str
     source: Optional[str]
-    application_date: Optional[date]
+    application_date: date
     next_follow_up_date: Optional[date]
     recruiter_contact: Optional[str]
     interview_date: Optional[datetime]
     result: Optional[str]
+    published_date: Optional[datetime]
+    first_seen_date: Optional[datetime]
     created_at: datetime
+    updated_at: datetime
+
+
+class ApplicationList(BaseModel):
+    items: list[ApplicationOut]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class GoogleSheetAppendRequest(BaseModel):
+    spreadsheet_url: str
+    tab_name: str = Field(default="Applications", min_length=1, max_length=100)
+    application: ApplicationCreate
+
+
+class GoogleSheetAppendResponse(BaseModel):
+    message: str
+    spreadsheet_id: str
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────

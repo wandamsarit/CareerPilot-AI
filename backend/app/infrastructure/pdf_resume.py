@@ -86,7 +86,7 @@ def merge_resume_for_pdf(
     if raw_name and (len(name.split()) < 2 or name.lower() in {"sarit", "user"}):
         name = raw_name
 
-        contact_bits = {
+    contact_bits = {
         "full_name": name,
         "email": personal.get("email") or profile_pi.get("email") or email or "",
         "phone": personal.get("phone") or profile_pi.get("phone") or "",

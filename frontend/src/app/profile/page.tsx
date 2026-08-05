@@ -170,8 +170,11 @@ export default function ProfilePage() {
           <Link href="/dashboard" className="hover:text-mist-50">
             Dashboard
           </Link>
-          <Link href="/profile" className="hover:text-mist-50">
-            Profile
+          <Link href="/applications" className="hover:text-mist-50">
+            Applications
+          </Link>
+          <Link href="/dashboard/resume-versions" className="hover:text-mist-50">
+            Resume versions
           </Link>
           <span>{me.data?.email}</span>
         </div>

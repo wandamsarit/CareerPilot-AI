@@ -62,14 +62,18 @@ class RequirementStatus(str, enum.Enum):
 
 
 class ApplicationStatus(str, enum.Enum):
-    DRAFT = "draft"
+    SAVED = "saved"
+    PREPARING = "preparing"
     APPLIED = "applied"
-    SCREENING = "screening"
-    INTERVIEW = "interview"
+    RECRUITER_CONTACT = "recruiter_contact"
+    PHONE_SCREEN = "phone_screen"
+    TECHNICAL_INTERVIEW = "technical_interview"
+    HOME_ASSIGNMENT = "home_assignment"
+    FINAL_INTERVIEW = "final_interview"
     OFFER = "offer"
     REJECTED = "rejected"
     WITHDRAWN = "withdrawn"
-    ACCEPTED = "accepted"
+    CLOSED = "closed"
 
 
 class EvidenceSource(str, enum.Enum):
@@ -453,15 +457,16 @@ class Application(Base, TimestampMixin):
         ForeignKey("resume_versions.id", ondelete="SET NULL"),
         nullable=True,
     )
-    application_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    application_date: Mapped[date] = mapped_column(Date, nullable=False)
     job_title: Mapped[str] = mapped_column(String(512))
     company: Mapped[str] = mapped_column(String(255))
     location: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     job_url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
     match_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    match_score_100: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[ApplicationStatus] = mapped_column(
-        pg_enum(ApplicationStatus), default=ApplicationStatus.DRAFT
+        pg_enum(ApplicationStatus), default=ApplicationStatus.APPLIED
     )
     source: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     next_follow_up_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -479,9 +484,34 @@ class Application(Base, TimestampMixin):
     sheets_synced_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     user: Mapped["User"] = relationship(back_populates="applications")
     job: Mapped[Optional["Job"]] = relationship(back_populates="applications")
+    status_history: Mapped[list["ApplicationStatusHistory"]] = relationship(
+        back_populates="application", cascade="all, delete-orphan"
+    )
+
+
+class ApplicationStatusHistory(Base):
+    __tablename__ = "application_status_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("applications.id", ondelete="CASCADE"), index=True
+    )
+    previous_status: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    new_status: Mapped[str] = mapped_column(String(50), nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False
+    )
+
+    application: Mapped["Application"] = relationship(back_populates="status_history")
 
 
 class InterviewSession(Base, TimestampMixin):

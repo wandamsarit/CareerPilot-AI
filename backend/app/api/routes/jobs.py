@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_orchestrator
 from app.application.job_service import JobService
 from app.domain.models import User
+from app.application.application_service import ApplicationService
+from app.domain.schemas import ApplicationOut
 from app.domain.schemas import (
     JobAnalyzeRequest,
     JobMatchOut,
@@ -16,6 +18,11 @@ from app.infrastructure.database import get_db
 from app.agents.orchestrator import OrchestratorAgent
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+@router.get("/{job_id}/application", response_model=ApplicationOut | None)
+async def get_job_application(job_id: UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return await ApplicationService(db).for_job(user.id, job_id)
 
 
 @router.post("/analyze", response_model=JobOut, status_code=201)

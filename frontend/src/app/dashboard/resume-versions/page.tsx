@@ -81,6 +81,9 @@ export default function ResumeVersionsPage() {
           <Link href="/profile" className="hover:text-mist-50">
             Profile
           </Link>
+          <Link href="/applications" className="hover:text-mist-50">
+            Applications
+          </Link>
           <span>{me.data?.email}</span>
         </div>
       </header>

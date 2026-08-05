@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   authApi,
+  applicationsApi,
   clearTokens,
   dashboardApi,
   jobsApi,
@@ -30,6 +31,15 @@ export default function DashboardPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needsManualDescription, setNeedsManualDescription] = useState(false);
+  const [applicationChoice, setApplicationChoice] = useState<"yes" | "no" | null>(
+    null
+  );
+  const [applicationSaved, setApplicationSaved] = useState(false);
+  const [applicationDestination, setApplicationDestination] = useState<
+    "tracker" | "sheet" | "both"
+  >("tracker");
+  const [applicationSuccess, setApplicationSuccess] = useState("");
+  const [applicationError, setApplicationError] = useState("");
 
   const me = useQuery({
     queryKey: ["me"],
@@ -64,6 +74,10 @@ export default function DashboardPage() {
     setTailored(null);
     setVersionId(null);
     setNeedsManualDescription(false);
+    setApplicationChoice(null);
+    setApplicationSaved(false);
+    setApplicationSuccess("");
+    setApplicationError("");
     try {
       const job = await jobsApi.analyze({
         url: jobUrl || undefined,
@@ -128,6 +142,9 @@ export default function DashboardPage() {
           </Link>
           <Link href="/dashboard/resume-versions" className="hover:text-mist-50">
             Resume versions
+          </Link>
+          <Link href="/applications" className="hover:text-sea-400">
+            Application Tracker
           </Link>
           <span>{me.data?.email}</span>
           <button
@@ -463,6 +480,305 @@ export default function DashboardPage() {
                 </button>
               </div>
             </div>
+          </section>
+        )}
+
+        {matchResult && (
+          <section className="border border-white/5 bg-ink-800/40 p-6">
+            <h3 className="font-display text-2xl text-mist-50">
+              Application Status
+            </h3>
+            {applicationSaved ? (
+              <div className="mt-4 rounded border border-sea-500/30 bg-sea-500/10 p-4 text-sea-300">
+                <strong>Application Submitted</strong>
+                <p className="mt-1 text-sm">{applicationSuccess}</p>
+                {applicationDestination !== "sheet" && (
+                  <Link
+                    href="/applications"
+                    className="mt-2 inline-block underline"
+                  >
+                    View Application Tracker
+                  </Link>
+                )}
+              </div>
+            ) : (
+              <>
+                <p className="mt-2 text-mist-300">
+                  Did you apply for this position?
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setApplicationChoice("yes")}
+                    className="rounded bg-sea-500 px-4 py-2 text-white"
+                  >
+                    Yes, I applied
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setApplicationChoice("no")}
+                    className="rounded border border-white/15 px-4 py-2 text-mist-200"
+                  >
+                    No, I did not apply
+                  </button>
+                </div>
+                {applicationChoice === "no" && (
+                  <p className="mt-4 text-sm text-mist-400">
+                    No tracker record was created. You can mark this job as
+                    applied later.
+                  </p>
+                )}
+                {applicationChoice === "yes" && (
+                  <form
+                    className="mt-5 space-y-4 rounded border border-white/10 bg-ink-900/50 p-5"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setApplicationError("");
+                      const f = new FormData(e.currentTarget);
+                      const job = matchResult.job || {};
+                      const payload = {
+                        job_id: matchResult.job_id,
+                        application_date: String(f.get("application_date")),
+                        job_title: String(f.get("job_title")),
+                        company: String(f.get("company")),
+                        location:
+                          String(f.get("location") || "") || undefined,
+                        job_url: String(job.url || "") || undefined,
+                        match_score: matchResult.score,
+                        match_score_100: matchResult.score * 10,
+                        notes: String(f.get("notes") || "") || undefined,
+                        status: String(f.get("status")),
+                        source: String(job.source_name || "manual"),
+                        next_follow_up_date:
+                          String(f.get("next_follow_up_date") || "") ||
+                          undefined,
+                        recruiter_contact:
+                          String(f.get("recruiter_contact") || "") || undefined,
+                        interview_date:
+                          String(f.get("interview_date") || "") || undefined,
+                        result: String(f.get("result") || "") || undefined,
+                        published_date: job.published_at as string | undefined,
+                        first_seen_date: job.first_seen_at as
+                          | string
+                          | undefined,
+                      };
+                      try {
+                        if (applicationDestination !== "sheet") {
+                          await applicationsApi.create(payload);
+                        }
+                        if (applicationDestination !== "tracker") {
+                          await applicationsApi.appendToGoogleSheet(
+                            String(f.get("spreadsheet_url")),
+                            payload,
+                            String(f.get("tab_name") || "Applications")
+                          );
+                        }
+                        setApplicationSuccess(
+                          applicationDestination === "tracker"
+                            ? "The application was added to your tracker successfully."
+                            : applicationDestination === "sheet"
+                              ? "The application was added to your Google Sheet successfully."
+                              : "The application was added to your tracker and Google Sheet successfully."
+                        );
+                        setApplicationSaved(true);
+                        stats.refetch();
+                      } catch (err) {
+                        setApplicationError(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not save application"
+                        );
+                      }
+                    }}
+                  >
+                    <p className="text-sm text-mist-400">
+                      Review and edit the details before saving.
+                    </p>
+                    {applicationError && (
+                      <p className="rounded bg-red-500/10 p-3 text-sm text-red-300">
+                        {applicationError}
+                      </p>
+                    )}
+                    <fieldset>
+                      <legend className="text-sm font-medium text-mist-200">
+                        Where should this application be saved?
+                      </legend>
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        {(
+                          [
+                            ["tracker", "CareerPilot Tracker"],
+                            ["sheet", "Google Sheet"],
+                            ["both", "Both"],
+                          ] as const
+                        ).map(([value, text]) => (
+                          <label
+                            key={value}
+                            className={`cursor-pointer rounded border px-4 py-2 text-sm ${
+                              applicationDestination === value
+                                ? "border-sea-500 bg-sea-500/10 text-sea-300"
+                                : "border-white/10 text-mist-300"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="destination"
+                              value={value}
+                              checked={applicationDestination === value}
+                              onChange={() =>
+                                setApplicationDestination(value)
+                              }
+                              className="mr-2"
+                            />
+                            {text}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                    {applicationDestination !== "tracker" && (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="text-sm sm:col-span-2">
+                          Google Sheet link
+                          <input
+                            required
+                            type="url"
+                            name="spreadsheet_url"
+                            placeholder="https://docs.google.com/spreadsheets/d/..."
+                            className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                          />
+                        </label>
+                        <label className="text-sm">
+                          Sheet tab name
+                          <input
+                            name="tab_name"
+                            defaultValue="Applications"
+                            className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                          />
+                        </label>
+                        <p className="self-end pb-2 text-xs text-mist-400">
+                          Share the Sheet with the configured service account as
+                          Editor.
+                        </p>
+                      </div>
+                    )}
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="text-sm text-mist-300">
+                        Application date
+                        <input
+                          required
+                          type="date"
+                          name="application_date"
+                          defaultValue={new Date().toLocaleDateString("en-CA")}
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Status
+                        <select
+                          name="status"
+                          defaultValue="applied"
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        >
+                          <option value="applied">Applied</option>
+                          <option value="preparing">Preparing</option>
+                          <option value="saved">Saved</option>
+                        </select>
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Job title
+                        <input
+                          required
+                          name="job_title"
+                          defaultValue={String(matchResult.job?.title || "")}
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Company
+                        <input
+                          required
+                          name="company"
+                          defaultValue={String(matchResult.job?.company || "")}
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Location
+                        <input
+                          name="location"
+                          defaultValue={String(matchResult.job?.location || "")}
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Match score
+                        <input
+                          readOnly
+                          value={`${matchResult.score}/10`}
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-signal-400"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Next follow-up
+                        <input
+                          type="date"
+                          name="next_follow_up_date"
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Recruiter / Contact
+                        <input
+                          name="recruiter_contact"
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Interview date
+                        <input
+                          type="datetime-local"
+                          name="interview_date"
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        />
+                      </label>
+                      <label className="text-sm text-mist-300">
+                        Result
+                        <select
+                          name="result"
+                          defaultValue="Pending"
+                          className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        >
+                          <option>Pending</option>
+                          <option>Rejected</option>
+                          <option>Offer Received</option>
+                          <option>No Response</option>
+                          <option>Other</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label className="block text-sm text-mist-300">
+                      Notes
+                      <textarea
+                        name="notes"
+                        rows={3}
+                        className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                      />
+                    </label>
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setApplicationChoice(null)}
+                        className="rounded border border-white/15 px-4 py-2 text-mist-200"
+                      >
+                        Cancel
+                      </button>
+                      <button className="rounded bg-sea-500 px-4 py-2 text-white">
+                        Save Application
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
+            )}
           </section>
         )}
 
