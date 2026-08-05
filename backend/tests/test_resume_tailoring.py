@@ -202,6 +202,167 @@ async def test_output_schema_sections_and_audit():
     }
 
 
+@pytest.mark.asyncio
+async def test_all_resume_projects_are_kept():
+    """Tailoring reorders projects for relevance but never drops the user's own."""
+    many_projects = [
+        {
+            "name": f"Project {i}",
+            "description": f"Side project number {i} built for practice",
+            "technologies": ["JavaScript"],
+            "url": "",
+        }
+        for i in range(6)
+    ]
+    resume = {**SAMPLE_RESUME, "projects": many_projects}
+    agent = ResumeTailoringAgent(openai=None)
+    output = await agent.tailor(
+        language="en",
+        job=SAMPLE_JOB,
+        resume=resume,
+        profile_skills=SAMPLE_RESUME["skills"],
+        projects=many_projects,
+        github_repos=[],
+        confirmed_facts=[],
+        user_answers={"gap_kubernetes": "no"},
+    )
+    assert output.status == "draft_ready"
+    kept = {p.name for p in output.resume.projects}
+    assert kept == {p["name"] for p in many_projects}
+
+
+@pytest.mark.asyncio
+async def test_github_repos_supplement_but_do_not_replace_resume_projects():
+    repos = [
+        {
+            "name": f"repo-{i}",
+            "full_name": f"jane/repo-{i}",
+            "description": "FastAPI service with Docker deployment",
+            "language": "Python",
+            "technologies": ["FastAPI", "Docker"],
+            "topics": [],
+            "frameworks": [],
+            "libraries": [],
+            "html_url": f"https://github.com/jane/repo-{i}",
+            "readme_excerpt": "",
+        }
+        for i in range(5)
+    ]
+    agent = ResumeTailoringAgent(openai=None)
+    output = await agent.tailor(
+        language="en",
+        job=SAMPLE_JOB,
+        resume=SAMPLE_RESUME,
+        profile_skills=SAMPLE_RESUME["skills"],
+        projects=SAMPLE_RESUME["projects"],
+        github_repos=repos,
+        confirmed_facts=[],
+        user_answers={"gap_kubernetes": "no"},
+    )
+    names = [p.name for p in output.resume.projects]
+    assert "Books Store" in names
+    assert len([n for n in names if n.startswith("repo-")]) == 3
+
+
+@pytest.mark.asyncio
+async def test_sections_outside_job_scope_are_preserved():
+    agent = ResumeTailoringAgent(openai=None)
+    output = await agent.tailor(
+        language="en",
+        job=SAMPLE_JOB,
+        resume={
+            **SAMPLE_RESUME,
+            "certifications": [
+                {"name": "AWS Solutions Architect", "issuer": "AWS", "date": "2023"}
+            ],
+        },
+        profile_skills=SAMPLE_RESUME["skills"],
+        projects=SAMPLE_RESUME["projects"],
+        github_repos=[],
+        confirmed_facts=[],
+        user_answers={"gap_kubernetes": "no"},
+    )
+    assert [e.institution for e in output.resume.education] == ["Tel Aviv University"]
+    assert output.resume.languages == ["English", "Hebrew"]
+    assert [c.name for c in output.resume.certifications] == [
+        "AWS Solutions Architect"
+    ]
+    assert len(output.resume.experience) == len(SAMPLE_RESUME["experience"])
+    assert len(output.resume.experience[0].achievements) == len(
+        SAMPLE_RESUME["experience"][0]["achievements"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_sections_without_a_schema_field_survive_tailoring():
+    agent = ResumeTailoringAgent(openai=None)
+    output = await agent.tailor(
+        language="en",
+        job=SAMPLE_JOB,
+        resume={
+            **SAMPLE_RESUME,
+            "additional_sections": [
+                {
+                    "title": "MILITARY SERVICE",
+                    "content": ["Signal Corps, Encryption Operator (2015-2017)"],
+                },
+                {"title": "VOLUNTEERING", "content": ["Tutored maths and English"]},
+            ],
+        },
+        profile_skills=SAMPLE_RESUME["skills"],
+        projects=SAMPLE_RESUME["projects"],
+        github_repos=[],
+        confirmed_facts=[],
+        user_answers={"gap_kubernetes": "no"},
+    )
+    assert [s.title for s in output.resume.additional_sections] == [
+        "MILITARY SERVICE",
+        "VOLUNTEERING",
+    ]
+    assert output.resume.additional_sections[0].content == [
+        "Signal Corps, Encryption Operator (2015-2017)"
+    ]
+
+
+def test_rephrasing_keeps_every_achievement_bullet():
+    """A short LLM rewrite must not shrink the bullet list."""
+    from app.agents.resume_tailoring import ResumeTailoringAgent as Agent
+    from app.agents.schemas import (
+        LLMTailorDraft,
+        ParsedResume,
+        TailoredExperience,
+    )
+
+    resume = ParsedResume.model_validate(SAMPLE_RESUME)
+    experience = [
+        TailoredExperience(
+            company="Acme Ltd",
+            title="Backend Engineer",
+            start_date="2020",
+            end_date="2024",
+            description="Built REST APIs",
+            achievements=list(SAMPLE_RESUME["experience"][0]["achievements"]),
+            technologies=["FastAPI"],
+        )
+    ]
+    phrased = LLMTailorDraft(
+        summary="",
+        experience_achievements=[["Built REST APIs with FastAPI and PostgreSQL"]],
+        project_descriptions=[],
+        project_bullets=[],
+    )
+    _, merged, _ = Agent(openai=None)._merge_phrasing(
+        phrased,
+        "original summary",
+        experience,
+        [],
+        ["FastAPI", "PostgreSQL", "Docker"],
+        resume,
+    )
+    assert len(merged[0].achievements) == 2
+    assert "Containerized services with Docker" in merged[0].achievements
+
+
 def test_format_tailor_task_prompt_fills_placeholders():
     from app.agents.schemas import format_tailor_task_prompt
 

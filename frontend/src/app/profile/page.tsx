@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authApi, clearTokens, jobsApi, profileApi } from "@/lib/api";
+import { AppHeader } from "@/components/app-header";
 
 type FormState = {
   full_name: string;
@@ -57,6 +58,7 @@ export default function ProfilePage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
+  const [reparseBusy, setReparseBusy] = useState<string | null>(null);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -162,25 +164,9 @@ export default function ProfilePage() {
 
   return (
     <main className="min-h-screen bg-horizon">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <Link href="/" className="font-display text-xl text-mist-50">
-          CareerPilot<span className="text-sea-400"> AI</span>
-        </Link>
-        <div className="flex items-center gap-4 text-sm text-mist-300">
-          <Link href="/dashboard" className="hover:text-mist-50">
-            Dashboard
-          </Link>
-          <Link href="/applications" className="hover:text-mist-50">
-            Applications
-          </Link>
-          <Link href="/dashboard/resume-versions" className="hover:text-mist-50">
-            Resume versions
-          </Link>
-          <span>{me.data?.email}</span>
-        </div>
-      </header>
+      <AppHeader email={me.data?.email} />
 
-      <div className="mx-auto max-w-6xl space-y-10 px-6 pb-16">
+      <div className="mx-auto max-w-6xl space-y-10 px-6 pb-16 pt-10">
         <section>
           <h1 className="font-display text-4xl text-mist-50">Profile</h1>
           <p className="mt-2 text-mist-400">
@@ -394,31 +380,61 @@ export default function ProfilePage() {
                         {new Date(r.created_at).toLocaleDateString()}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={downloadBusy === r.id}
-                      onClick={async () => {
-                        setDownloadBusy(r.id);
-                        setError("");
-                        try {
-                          await profileApi.downloadResume(
-                            r.id,
-                            r.original_filename
-                          );
-                        } catch (err) {
-                          setError(
-                            err instanceof Error
-                              ? err.message
-                              : "Download failed"
-                          );
-                        } finally {
-                          setDownloadBusy(null);
-                        }
-                      }}
-                      className="rounded-md border border-sea-500/40 px-3 py-1.5 text-sm text-sea-300 hover:bg-sea-500/15 disabled:opacity-50"
-                    >
-                      {downloadBusy === r.id ? "…" : "Download"}
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={reparseBusy === r.id}
+                        onClick={async () => {
+                          setReparseBusy(r.id);
+                          setError("");
+                          setMessage("");
+                          try {
+                            const res = await profileApi.reparseResume(r.id);
+                            setMessage(res.message);
+                            await queryClient.invalidateQueries({
+                              queryKey: ["profile"],
+                            });
+                          } catch (err) {
+                            setError(
+                              err instanceof Error
+                                ? err.message
+                                : "Re-parse failed"
+                            );
+                          } finally {
+                            setReparseBusy(null);
+                          }
+                        }}
+                        title="Rebuild the structured data from this file"
+                        className="rounded-md border border-sea-500/40 px-3 py-1.5 text-sm text-sea-300 hover:bg-sea-500/15 disabled:opacity-50"
+                      >
+                        {reparseBusy === r.id ? "…" : "Re-scan"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={downloadBusy === r.id}
+                        onClick={async () => {
+                          setDownloadBusy(r.id);
+                          setError("");
+                          try {
+                            await profileApi.downloadResume(
+                              r.id,
+                              r.original_filename
+                            );
+                          } catch (err) {
+                            setError(
+                              err instanceof Error
+                                ? err.message
+                                : "Download failed"
+                            );
+                          } finally {
+                            setDownloadBusy(null);
+                          }
+                        }}
+                        className="rounded-md border border-sea-500/40 px-3 py-1.5 text-sm text-sea-300 hover:bg-sea-500/15 disabled:opacity-50"
+                      >
+                        {downloadBusy === r.id ? "…" : "Download"}
+                      </button>
+                    </div>
                   </li>
                 ))}
                 {!resumes.data?.length && (

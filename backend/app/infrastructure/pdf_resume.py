@@ -115,6 +115,9 @@ def merge_resume_for_pdf(
     education = resume.get("education") or structured.get("education") or []
     languages = resume.get("languages") or profile_languages or structured.get("languages") or []
     certifications = resume.get("certifications") or structured.get("certifications") or []
+    additional_sections = (
+        resume.get("additional_sections") or structured.get("additional_sections") or []
+    )
 
     return {
         "personal_info": contact_bits,
@@ -125,6 +128,7 @@ def merge_resume_for_pdf(
         "education": education,
         "languages": languages,
         "certifications": certifications,
+        "additional_sections": additional_sections,
         "language": (tailored_content or {}).get("language") or "en",
         "job_label": (tailored_content or {}).get("notes_to_user") or "",
     }
@@ -332,6 +336,13 @@ def build_resume_pdf(data: dict[str, Any]) -> bytes:
             else:
                 label = str(cert)
             story.append(Paragraph(_clean(f"• {label}"), bullet))
+
+    for extra in data.get("additional_sections") or []:
+        lines = [str(c) for c in (extra.get("content") or []) if str(c).strip()]
+        if not lines:
+            continue
+        section(extra.get("title") or "Additional")
+        story.append(Paragraph(_clean(" ".join(lines)), body))
 
     story.append(Spacer(1, 8))
     doc.build(story)

@@ -35,6 +35,13 @@ class ParsedCertification(BaseModel):
     date: str = ""
 
 
+class ParsedSection(BaseModel):
+    """A résumé section that has no dedicated field (military service, volunteering...)."""
+
+    title: str = ""
+    content: list[str] = Field(default_factory=list)
+
+
 class ParsedResume(BaseModel):
     """Structured resume extraction — must only contain text grounded in the source."""
 
@@ -46,6 +53,7 @@ class ParsedResume(BaseModel):
     languages: list[str] = Field(default_factory=list)
     certifications: list[ParsedCertification] = Field(default_factory=list)
     projects: list[ParsedProject] = Field(default_factory=list)
+    additional_sections: list[ParsedSection] = Field(default_factory=list)
 
 
 class ParsedJob(BaseModel):
@@ -142,6 +150,7 @@ class TailoredResumeContent(BaseModel):
     education: list[ParsedEducation] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     certifications: list[ParsedCertification] = Field(default_factory=list)
+    additional_sections: list[ParsedSection] = Field(default_factory=list)
 
 
 class TailoredResumeOutput(BaseModel):
@@ -182,6 +191,11 @@ CORE RULE — NEVER INVENT EXPERIENCE:
 
 RESUME_PARSE_PROMPT = """Parse the following resume into structured JSON.
 Extract only facts present in the text. Do not invent anything.
+
+Every section of the source must end up somewhere in the output — nothing may be
+dropped. Sections that do not fit a dedicated field (military service,
+volunteering, activities, awards, publications...) go into `additional_sections`
+as {{"title": <heading>, "content": [<lines>]}}.
 
 Resume language hint: {language}
 

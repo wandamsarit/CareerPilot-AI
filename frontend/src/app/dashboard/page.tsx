@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ApiError,
   authApi,
   applicationsApi,
   clearTokens,
@@ -12,6 +13,7 @@ import {
   jobsApi,
   profileApi,
 } from "@/lib/api";
+import { AppHeader } from "@/components/app-header";
 
 type Tailored = Awaited<ReturnType<typeof jobsApi.tailor>>["tailored"];
 
@@ -59,12 +61,16 @@ export default function DashboardPage() {
     enabled: !!me.data,
   });
 
+  // Only an actual auth rejection should sign the user out — a network blip or a
+  // 500 must not wipe a still-valid session.
+  const unauthorized = me.error instanceof ApiError && me.error.status === 401;
+
   useEffect(() => {
-    if (me.isError) {
+    if (unauthorized) {
       clearTokens();
       router.replace("/login");
     }
-  }, [me.isError, router]);
+  }, [unauthorized, router]);
 
   async function analyzeAndMatch(e: FormEvent) {
     e.preventDefault();
@@ -130,39 +136,33 @@ export default function DashboardPage() {
     );
   }
 
+  if (me.isError && !unauthorized) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-horizon px-6 text-center">
+        <p className="max-w-md text-mist-300">
+          {me.error instanceof Error
+            ? me.error.message
+            : "Could not load your account."}
+        </p>
+        <button
+          type="button"
+          onClick={() => me.refetch()}
+          className="rounded-md bg-sea-500 px-5 py-2.5 font-medium text-white hover:bg-sea-400"
+        >
+          Retry
+        </button>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-horizon">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <Link href="/" className="font-display text-xl text-mist-50">
-          CareerPilot<span className="text-sea-400"> AI</span>
-        </Link>
-        <div className="flex items-center gap-4 text-sm text-mist-300">
-          <Link href="/profile" className="hover:text-mist-50">
-            Profile
-          </Link>
-          <Link href="/dashboard/resume-versions" className="hover:text-mist-50">
-            Resume versions
-          </Link>
-          <Link href="/applications" className="hover:text-sea-400">
-            Application Tracker
-          </Link>
-          <span>{me.data?.email}</span>
-          <button
-            type="button"
-            onClick={() => {
-              clearTokens();
-              router.push("/login");
-            }}
-            className="text-mist-400 hover:text-mist-50"
-          >
-            Sign out
-          </button>
-        </div>
-      </header>
+      <AppHeader email={me.data?.email} />
 
-      <div className="mx-auto max-w-6xl space-y-10 px-6 pb-16">
-        <section>
-          <h1 className="font-display text-4xl text-mist-50">Dashboard</h1>
+      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-6 pb-20 pt-10">
+        <section className="rounded-[2rem] border border-sea-500/10 bg-white/55 px-7 py-8 shadow-[0_25px_70px_rgba(118,75,88,0.07)]">
+          <p className="section-kicker">Your career workspace</p>
+          <h1 className="mt-2 font-display text-4xl text-mist-50">Dashboard</h1>
           <p className="mt-2 text-mist-400">
             Track matches, tailor resumes with verified evidence only, and review gaps.
           </p>
@@ -202,7 +202,7 @@ export default function DashboardPage() {
               </>
             );
             const className =
-              "border-l-2 border-sea-500/50 bg-ink-800/40 px-5 py-4 transition hover:bg-ink-800/70";
+              "soft-card border-l-4 border-sea-500/40 px-5 py-4 transition hover:-translate-y-0.5 hover:border-sea-500/60";
             return "href" in item && item.href ? (
               <Link key={item.label} href={item.href} className={className}>
                 {inner}
@@ -218,12 +218,13 @@ export default function DashboardPage() {
         <section className="grid gap-8 lg:grid-cols-2">
           <form
             onSubmit={analyzeAndMatch}
-            className="space-y-4 border border-white/5 bg-ink-800/40 p-6"
+            className="soft-card space-y-4 p-7"
           >
             <h2 className="font-display text-2xl text-mist-50">Analyze a job</h2>
             <p className="text-sm text-mist-400">
-              Paste a job URL or description. Match score is calculated
-              deterministically — never guessed by the LLM.
+              Paste a job link to score the match and tailor your resume. Career
+              pages, Greenhouse, Lever, Ashby and many company sites work from a
+              URL alone.
             </p>
             {error && (
               <div
@@ -236,23 +237,28 @@ export default function DashboardPage() {
                 <p>{error}</p>
                 {needsManualDescription && (
                   <p className="mt-1 text-mist-300">
-                    Sites like Glassdoor, LinkedIn and Indeed block server-side
-                    requests. Paste the description below and analyze again.
+                    Keep the job link above, paste the posting text below, then
+                    analyze again — match + resume tailoring will still use the
+                    URL.
                   </p>
                 )}
               </div>
             )}
             <label className="block space-y-1.5 text-sm text-mist-300">
-              Job URL
+              Job link
               <input
                 value={jobUrl}
                 onChange={(e) => setJobUrl(e.target.value)}
-                placeholder="https://…"
+                placeholder="https://boards.greenhouse.io/… or company careers URL"
                 className="w-full rounded-md border border-white/10 bg-ink-900 px-3 py-2.5 text-mist-50 outline-none focus:border-sea-500"
               />
             </label>
             <label className="block space-y-1.5 text-sm text-mist-300">
-              Or paste description
+              Job description{" "}
+              <span className="text-mist-400">
+                (optional if the link works; required for LinkedIn / Glassdoor /
+                Indeed)
+              </span>
               <textarea
                 value={jobDesc}
                 onChange={(e) => setJobDesc(e.target.value)}
@@ -261,7 +267,7 @@ export default function DashboardPage() {
                 placeholder={
                   needsManualDescription
                     ? "Paste the full job description here…"
-                    : undefined
+                    : "Optional — only needed when the site blocks automatic access"
                 }
                 className={
                   needsManualDescription
@@ -275,11 +281,15 @@ export default function DashboardPage() {
               disabled={busy || (!jobUrl && !jobDesc)}
               className="rounded-md bg-sea-500 px-5 py-2.5 font-medium text-white hover:bg-sea-400 disabled:opacity-50"
             >
-              {busy ? "Working…" : "Analyze & score match"}
+              {busy
+                ? "Working…"
+                : jobUrl && !jobDesc
+                  ? "Analyze from link"
+                  : "Analyze & score match"}
             </button>
           </form>
 
-          <div className="space-y-4 border border-white/5 bg-ink-800/40 p-6">
+          <div className="soft-card space-y-4 p-7">
             <h2 className="font-display text-2xl text-mist-50">Verified skills</h2>
             <p className="text-sm text-mist-400">
               Extracted from your resumes with evidence provenance.
@@ -306,9 +316,10 @@ export default function DashboardPage() {
         </section>
 
         {matchResult && (
-          <section className="space-y-6 border border-white/5 bg-ink-800/40 p-6">
+          <section className="soft-card space-y-7 p-7">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
+                <p className="section-kicker">01 · Match score</p>
                 <h2 className="font-display text-2xl text-mist-50">
                   התאמת משרה · Match result
                 </h2>
@@ -325,7 +336,7 @@ export default function DashboardPage() {
 
             {(matchResult.recommendations?.summary_he ||
               matchResult.keyword_analysis?.recommendations) && (
-              <div className="border-l-2 border-sea-500/50 bg-ink-900/50 px-4 py-3">
+              <div className="rounded-2xl border border-sea-500/15 bg-[#fdf1f4] px-5 py-4">
                 <p className="text-xs uppercase tracking-wider text-sea-400">
                   מה כדאי לעשות
                 </p>
@@ -371,7 +382,8 @@ export default function DashboardPage() {
             )}
 
             {!!(matchResult.recommendations?.learn || []).length && (
-              <div>
+              <div className="rounded-2xl border border-signal-500/20 bg-[#fff7f1] p-5">
+                <p className="section-kicker text-signal-600">02 · Growth plan</p>
                 <h3 className="font-display text-xl text-mist-50">
                   מה ללמוד / להשלים
                 </h3>
@@ -402,7 +414,7 @@ export default function DashboardPage() {
             )}
 
             {!!(matchResult.recommendations?.do_now || []).length && (
-              <div>
+              <div className="rounded-2xl border border-sea-500/15 bg-[#f8f0ec] p-5">
                 <h3 className="font-display text-xl text-mist-50">צעדים עכשיו</h3>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-mist-300">
                   {matchResult.recommendations!.do_now!.map((step) => (
@@ -441,7 +453,8 @@ export default function DashboardPage() {
               </ul>
             </div>
 
-            <div className="rounded-md border border-signal-500/30 bg-signal-500/10 p-4">
+            <div className="rounded-2xl border border-sea-500/20 bg-gradient-to-br from-[#fdf0f4] to-[#fff8f2] p-6 shadow-[0_15px_40px_rgba(151,82,104,0.08)]">
+              <p className="section-kicker">03 · Resume tailoring</p>
               <h3 className="font-display text-xl text-mist-50">
                 התאמת קורות חיים
               </h3>
@@ -483,10 +496,11 @@ export default function DashboardPage() {
           </section>
         )}
 
-        {matchResult && (
-          <section className="border border-white/5 bg-ink-800/40 p-6">
+        {tailored?.status === "draft_ready" && matchResult && (
+          <section className="soft-card order-last mt-3 border-2 border-sea-500/15 p-7">
+            <p className="section-kicker">Final step</p>
             <h3 className="font-display text-2xl text-mist-50">
-              Application Status
+              Did you submit this application?
             </h3>
             {applicationSaved ? (
               <div className="mt-4 rounded border border-sea-500/30 bg-sea-500/10 p-4 text-sea-300">
@@ -756,11 +770,14 @@ export default function DashboardPage() {
                       </label>
                     </div>
                     <label className="block text-sm text-mist-300">
-                      Notes
+                      About the job
                       <textarea
                         name="notes"
-                        rows={3}
-                        className="mt-1 w-full rounded bg-ink-900 px-3 py-2 text-mist-50"
+                        rows={5}
+                        defaultValue={String(
+                          matchResult.job?.description || jobDesc || ""
+                        ).slice(0, 2000)}
+                        className="mt-1 w-full rounded-xl border border-sea-500/20 bg-[#f6e8ee] px-3 py-2.5 text-[#4a3038] outline-none focus:border-sea-500"
                       />
                     </label>
                     <div className="flex gap-3">
@@ -783,9 +800,10 @@ export default function DashboardPage() {
         )}
 
         {tailored && (
-          <section className="space-y-6 border border-white/5 bg-ink-800/40 p-6">
+          <section className="soft-card space-y-7 p-7">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
+                <p className="section-kicker">Tailored resume workspace</p>
                 <h2 className="font-display text-2xl text-mist-50">
                   Tailored resume
                 </h2>
@@ -822,7 +840,8 @@ export default function DashboardPage() {
             </div>
 
             {tailored.status === "needs_clarification" && (
-              <div className="border-l-2 border-signal-500/60 bg-ink-900/50 px-4 py-3">
+              <div className="rounded-2xl border border-signal-500/25 bg-[#fff6ef] px-5 py-5">
+                <p className="section-kicker text-signal-600">Questions & evidence</p>
                 <p className="text-xs uppercase tracking-wider text-signal-400">
                   Clarification needed — no draft yet
                 </p>
@@ -916,6 +935,13 @@ export default function DashboardPage() {
                   <div key={p.name} className="bg-ink-900/40 px-4 py-3">
                     <p className="text-mist-50">{p.name}</p>
                     <p className="mt-1 text-sm text-mist-300">{p.description}</p>
+                    {!!p.bullets.length && (
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-mist-300">
+                        {p.bullets.map((b) => (
+                          <li key={b}>{b}</li>
+                        ))}
+                      </ul>
+                    )}
                     {!!p.technologies.length && (
                       <p className="mt-2 text-xs text-sea-400">
                         {p.technologies.join(" · ")}
@@ -925,11 +951,65 @@ export default function DashboardPage() {
                 ))}
               </div>
             )}
+
+            {!!tailored.resume.education.length && (
+              <div className="space-y-3">
+                <h3 className="font-display text-xl text-mist-50">Education</h3>
+                {tailored.resume.education.map((e) => (
+                  <div
+                    key={`${e.institution}-${e.degree}`}
+                    className="bg-ink-900/40 px-4 py-3"
+                  >
+                    <p className="text-mist-50">
+                      {[e.degree, e.field].filter(Boolean).join(" · ")}
+                    </p>
+                    <p className="text-sm text-mist-300">{e.institution}</p>
+                    {(e.start_date || e.end_date) && (
+                      <p className="text-xs text-mist-400">
+                        {e.start_date} – {e.end_date}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!!tailored.resume.certifications?.length && (
+              <div>
+                <h3 className="font-display text-xl text-mist-50">Certifications</h3>
+                <ul className="mt-3 space-y-1 text-sm text-mist-300">
+                  {tailored.resume.certifications.map((c) => (
+                    <li key={c.name}>
+                      {[c.name, c.issuer, c.date].filter(Boolean).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {!!tailored.resume.languages.length && (
+              <div>
+                <h3 className="font-display text-xl text-mist-50">Languages</h3>
+                <p className="mt-2 text-sm text-mist-300">
+                  {tailored.resume.languages.join(" · ")}
+                </p>
+              </div>
+            )}
+
+            {(tailored.resume.additional_sections || []).map((s) => (
+              <div key={s.title}>
+                <h3 className="font-display text-xl text-mist-50">{s.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  {s.content.join(" ")}
+                </p>
+              </div>
+            ))}
               </>
             )}
 
             {!!tailored.pending_questions.length && (
-              <div>
+              <div className="rounded-2xl border border-sea-500/15 bg-[#fdf4f6] p-5">
+                <p className="section-kicker">Questions for tailoring</p>
                 <h3 className="font-display text-xl text-mist-50">
                   Pending questions
                 </h3>

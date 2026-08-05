@@ -3,14 +3,15 @@
 @tailwind utilities;
 
 :root {
-  --bg: #070b14;
-  --fg: #f4f7fb;
-  --accent: #1a9b8e;
-  --signal: #e8a838;
+  --bg: #fffaf7;
+  --fg: #3d2930;
+  --accent: #b9577c;
+  --signal: #cf876b;
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -20,5 +21,62 @@ body {
 }
 
 ::selection {
-  background: rgba(26, 155, 142, 0.35);
+  background: rgba(185, 87, 124, 0.22);
+}
+
+/* The original UI used dark surface utility classes throughout. These
+   overrides retain the existing component structure while moving every page
+   to one consistent soft rose-and-beige visual language. */
+.bg-ink-950 {
+  background-color: #fffdfb !important;
+}
+
+.bg-ink-900,
+.bg-ink-900\/40,
+.bg-ink-900\/50,
+.bg-ink-900\/60 {
+  background-color: rgba(255, 250, 247, 0.92) !important;
+}
+
+.bg-ink-800\/40,
+.bg-ink-800\/60,
+.bg-ink-800\/70 {
+  background-color: rgba(255, 253, 251, 0.84) !important;
+  box-shadow: 0 18px 50px rgba(116, 72, 84, 0.07);
+}
+
+*[class*="border-white"] {
+  border-color: rgba(151, 92, 109, 0.16) !important;
+}
+
+input,
+textarea,
+select {
+  color: #3d2930;
+  caret-color: #b9577c;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #a78c94;
+}
+
+select option {
+  background: #fffaf7;
+  color: #3d2930;
+}
+
+.soft-card {
+  border: 1px solid rgba(151, 92, 109, 0.14);
+  border-radius: 1.25rem;
+  background: rgba(255, 253, 251, 0.88);
+  box-shadow: 0 18px 55px rgba(116, 72, 84, 0.08);
+}
+
+.section-kicker {
+  color: #b9577c;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }

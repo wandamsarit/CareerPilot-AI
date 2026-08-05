@@ -5,26 +5,26 @@ module.exports = {
     extend: {
       colors: {
         ink: {
-          950: "#070B14",
-          900: "#0B1220",
-          800: "#121A2B",
-          700: "#1A2438",
+          950: "#3D2930",
+          900: "#4A323A",
+          800: "#5A4048",
+          700: "#6C5059",
         },
         sea: {
-          400: "#3DD6C3",
-          500: "#1A9B8E",
-          600: "#0F7A70",
+          400: "#CF7898",
+          500: "#B9577C",
+          600: "#98405F",
         },
         signal: {
-          400: "#F0B84A",
-          500: "#E8A838",
-          600: "#C98A1E",
+          400: "#E3A78D",
+          500: "#CF876B",
+          600: "#B56B52",
         },
         mist: {
-          50: "#F4F7FB",
-          100: "#E8EEF6",
-          300: "#A8B4C8",
-          400: "#7A879C",
+          50: "#38262D",
+          100: "#4B353D",
+          300: "#6F565E",
+          400: "#91757D",
         },
       },
       fontFamily: {
@@ -33,7 +33,7 @@ module.exports = {
       },
       backgroundImage: {
         horizon:
-          "radial-gradient(ellipse 80% 50% at 50% -10%, rgba(26,155,142,0.28), transparent), radial-gradient(ellipse 60% 40% at 90% 20%, rgba(232,168,56,0.12), transparent), linear-gradient(180deg, #070B14 0%, #0B1220 45%, #121A2B 100%)",
+          "radial-gradient(ellipse 80% 50% at 12% -10%, rgba(224,170,187,0.32), transparent), radial-gradient(ellipse 60% 40% at 92% 12%, rgba(222,190,163,0.26), transparent), linear-gradient(180deg, #FFFDFC 0%, #FFF8F5 48%, #F8EEE9 100%)",
       },
       keyframes: {
         fadeUp: {

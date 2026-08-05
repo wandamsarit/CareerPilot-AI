@@ -6,9 +6,24 @@ export type TokenPair = {
   token_type: string;
 };
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("cp_access_token");
+}
+
+function getRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("cp_refresh_token");
 }
 
 export function setTokens(tokens: TokenPair) {
@@ -21,9 +36,48 @@ export function clearTokens() {
   localStorage.removeItem("cp_refresh_token");
 }
 
+// Concurrent 401s must share a single refresh call, otherwise parallel requests
+// each rotate the token and invalidate each other.
+let refreshInFlight: Promise<boolean> | null = null;
+
+function refreshTokens(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const refresh_token = getRefreshToken();
+  if (!refresh_token) return Promise.resolve(false);
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token }),
+      });
+      if (!res.ok) return false;
+      setTokens(await res.json());
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+const AUTH_FREE_PATHS = [
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/forgot-password",
+  "/auth/reset-password",
+];
+
 export async function api<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  allowRetry = true
 ): Promise<T> {
   const headers = new Headers(options.headers);
   if (!(options.body instanceof FormData)) {
@@ -32,10 +86,29 @@ export async function api<T>(
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const res = await fetch(`${API_URL}/api/v1${path}`, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/v1${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      "Cannot reach the server. Make sure the API is running on " + API_URL,
+      0
+    );
+  }
+
+  if (
+    res.status === 401 &&
+    allowRetry &&
+    !AUTH_FREE_PATHS.some((p) => path.startsWith(p))
+  ) {
+    if (await refreshTokens()) {
+      return api<T>(path, options, false);
+    }
+    clearTokens();
+  }
 
   if (!res.ok) {
     let detail = res.statusText;
@@ -45,7 +118,10 @@ export async function api<T>(
     } catch {
       /* ignore */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new ApiError(
+      typeof detail === "string" ? detail : JSON.stringify(detail),
+      res.status
+    );
   }
 
   if (res.status === 204) return undefined as T;
@@ -56,16 +132,37 @@ export const authApi = {
   register: (email: string, password: string, full_name?: string) =>
     api<TokenPair>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password, full_name }),
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+        full_name,
+      }),
     }),
   login: (email: string, password: string) =>
     api<TokenPair>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
     }),
-  forgotPassword: (email: string) => api<{message:string; reset_token?:string}>("/auth/forgot-password", {method:"POST", body:JSON.stringify({email})}),
-  resetPassword: (reset_token: string, new_password: string) => api<TokenPair>("/auth/reset-password", {method:"POST", body:JSON.stringify({reset_token,new_password})}),
   me: () => api<{ id: string; email: string; full_name?: string }>("/auth/me"),
+  isLoggedIn: () => Boolean(getToken()),
+  forgotPassword: (email: string) =>
+    api<{ message: string; reset_token?: string | null }>(
+      "/auth/forgot-password",
+      {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      }
+    ),
+  resetPassword: (reset_token: string, new_password: string) =>
+    api<TokenPair>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ reset_token, new_password }),
+    }),
+  changePassword: (current_password: string, new_password: string) =>
+    api<{ message: string }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
 };
 
 export const profileApi = {
@@ -116,6 +213,10 @@ export const profileApi = {
       body: form,
     });
   },
+  reparseResume: (resumeId: string) =>
+    api<{ resume: unknown; message: string }>(`/resumes/${resumeId}/reparse`, {
+      method: "POST",
+    }),
   listResumes: () =>
     api<
       Array<{
@@ -228,8 +329,16 @@ export const jobsApi = {
             bullets: string[];
             technologies: string[];
           }>;
-          education: Array<{ institution: string; degree: string; field: string }>;
+          education: Array<{
+            institution: string;
+            degree: string;
+            field: string;
+            start_date?: string;
+            end_date?: string;
+          }>;
           languages: string[];
+          certifications: Array<{ name: string; issuer?: string; date?: string }>;
+          additional_sections: Array<{ title: string; content: string[] }>;
         };
         job_fit_map: Array<{ requirement: string; status: string; notes?: string }>;
         pending_questions: Array<{

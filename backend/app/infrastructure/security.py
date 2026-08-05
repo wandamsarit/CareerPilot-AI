@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -8,6 +9,7 @@ from jose import JWTError, jwt
 from app.config import get_settings
 
 ALGORITHM = "HS256"
+PASSWORD_RESET_EXPIRE_MINUTES = 30
 
 
 def hash_password(password: str) -> str:
@@ -38,12 +40,26 @@ def create_refresh_token(subject: str | UUID) -> str:
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
 
-def create_password_reset_token(subject: str | UUID, password_marker: str) -> str:
+def password_fingerprint(hashed_password: str) -> str:
+    return hashlib.sha256(hashed_password.encode()).hexdigest()[:32]
+
+
+def create_password_reset_token(subject: str | UUID, hashed_password: str) -> str:
+    """Short-lived token bound to the password it was issued for.
+
+    Embedding the current hash's fingerprint makes the token single-use: once the
+    password changes the fingerprint no longer matches, so a leaked or replayed
+    link stops working without needing a token table.
+    """
     settings = get_settings()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=15)
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=PASSWORD_RESET_EXPIRE_MINUTES
+    )
     payload = {
-        "sub": str(subject), "exp": expire, "type": "password_reset",
-        "password_marker": password_marker,
+        "sub": str(subject),
+        "exp": expire,
+        "type": "password_reset",
+        "pwf": password_fingerprint(hashed_password),
     }
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 

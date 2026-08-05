@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
-import { authApi, setTokens } from "@/lib/api";
+import { ApiError, authApi, clearTokens, setTokens } from "@/lib/api";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -17,12 +17,17 @@ export default function RegisterPage() {
     e.preventDefault();
     setLoading(true);
     setError("");
+    clearTokens();
     try {
       const tokens = await authApi.register(email, password, fullName || undefined);
       setTokens(tokens);
-      router.push("/onboarding");
+      router.replace("/onboarding");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Registration failed");
+      if (err instanceof ApiError && err.status === 409) {
+        setError("This email is already registered — sign in instead.");
+      } else {
+        setError(err instanceof Error ? err.message : "Registration failed");
+      }
     } finally {
       setLoading(false);
     }

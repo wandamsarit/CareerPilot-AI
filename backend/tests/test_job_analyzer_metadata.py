@@ -18,15 +18,18 @@ def test_extracts_schema_org_job_posting_for_any_career_site():
     page = '''<script type="application/ld+json">{
       "@context":"https://schema.org", "@type":"JobPosting",
       "title":"Aeromechanical Engineer",
+      "description":"<p>About the job</p><p>Design aerospace systems with CAD and FEA.</p>",
       "hiringOrganization":{"@type":"Organization","name":"abra"},
       "jobLocation":{"@type":"Place","address":{"@type":"PostalAddress",
         "addressLocality":"Center","addressRegion":"Center District",
         "addressCountry":{"@type":"Country","name":"IL"}}}
     }</script>'''
-    assert _extract_job_metadata(page, "https://company.example/careers/123") == {
-        "title": "Aeromechanical Engineer", "company": "abra",
-        "location": "Center, Center District, IL",
-    }
+    meta = _extract_job_metadata(page, "https://company.example/careers/123")
+    assert meta["title"] == "Aeromechanical Engineer"
+    assert meta["company"] == "abra"
+    assert meta["location"] == "Center, Center District, IL"
+    assert "About the job" in meta["description"]
+    assert "aerospace systems" in meta["description"]
 
 
 def test_falls_back_to_open_graph_metadata():

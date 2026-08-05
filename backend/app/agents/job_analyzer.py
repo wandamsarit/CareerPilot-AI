@@ -100,8 +100,23 @@ def _find_job_posting(value: Any) -> dict[str, Any] | None:
     return None
 
 
+def _html_to_text(value: str) -> str:
+    text = re.sub(r"<script[\s\S]*?</script>", " ", value, flags=re.I)
+    text = re.sub(r"<style[\s\S]*?</style>", " ", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"</p>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    return re.sub(r"[ \t]+\n", "\n", re.sub(r"[ \t]+", " ", text)).strip()
+
+
 def _extract_job_metadata(html: str, url: str) -> dict[str, str]:
-    """Extract job identity using schema.org first, then safe page metadata."""
+    """Extract job identity + description from schema.org, then page metadata.
+
+    Many career pages (Greenhouse, Lever, Ashby, company sites) embed a full
+    JobPosting description in JSON-LD. Using that lets URL-only analysis work
+    even when the visible HTML is a sparse shell or bot challenge.
+    """
     for raw in re.findall(
         r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
         html,
@@ -126,6 +141,11 @@ def _extract_job_metadata(html: str, url: str) -> dict[str, str]:
         location = ", ".join(
             dict.fromkeys(str(part).strip() for part in location_parts if part)
         )
+        description = posting.get("description") or ""
+        if isinstance(description, str):
+            description = _html_to_text(description)
+        else:
+            description = ""
         result = {
             "title": str(posting.get("title") or "").strip(),
             "company": (
@@ -134,6 +154,7 @@ def _extract_job_metadata(html: str, url: str) -> dict[str, str]:
                 else ""
             ),
             "location": location,
+            "description": description[:20000],
         }
         return {key: value for key, value in result.items() if value}
 
@@ -155,7 +176,16 @@ def _extract_job_metadata(html: str, url: str) -> dict[str, str]:
 
     title = meta("og:title")
     company = meta("og:site_name")
-    return {key: value for key, value in {"title": title, "company": company}.items() if value}
+    description = meta("og:description") or meta("description")
+    return {
+        key: value
+        for key, value in {
+            "title": title,
+            "company": company,
+            "description": description,
+        }.items()
+        if value
+    }
 
 
 def _heuristic_job_parse(text: str, url: str | None = None) -> ParsedJob:
@@ -217,11 +247,8 @@ class JobAnalyzerAgent(BaseAgent):
 
     async def _fetch_url(self, url: str) -> tuple[str, dict[str, str]]:
         host = urlparse(url).netloc.replace("www.", "").lower()
-        if any(host.endswith(d) for d in BOT_PROTECTED_DOMAINS):
-            raise JobFetchBlockedError(
-                self._blocked_message(url, "anti-bot protection")
-            )
-
+        # Known hard-blockers usually return empty shells, but we still attempt
+        # the fetch — many ATS pages embed a usable JobPosting description.
         try:
             async with httpx.AsyncClient(
                 timeout=30.0,
@@ -248,17 +275,28 @@ class JobAnalyzerAgent(BaseAgent):
             ) from exc
 
         metadata = _extract_job_metadata(html, url)
-        text = re.sub(r"<script[\s\S]*?</script>", " ", html, flags=re.I)
-        text = re.sub(r"<style[\s\S]*?</style>", " ", text, flags=re.I)
-        text = re.sub(r"<[^>]+>", " ", text)
-        text = re.sub(r"\s+", " ", text)
-        text = text.strip()[:25000]
+        structured_description = metadata.pop("description", "")
+        body_text = _html_to_text(html)[:25000]
 
-        if len(text) < 200 or _looks_like_bot_wall(text):
+        # Prefer the structured JobPosting / OpenGraph description when the
+        # rendered body is a bot wall or sparse navigation chrome.
+        if structured_description and (
+            len(body_text) < 400
+            or _looks_like_bot_wall(body_text)
+            or any(host.endswith(d) for d in BOT_PROTECTED_DOMAINS)
+        ):
+            return structured_description, metadata
+
+        if structured_description and len(structured_description) > len(body_text):
+            return structured_description, metadata
+
+        if len(body_text) < 200 or _looks_like_bot_wall(body_text):
+            if structured_description:
+                return structured_description, metadata
             raise JobFetchBlockedError(
                 self._blocked_message(url, "bot verification page")
             )
-        return text, metadata
+        return body_text, metadata
 
     async def run(
         self,

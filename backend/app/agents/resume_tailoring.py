@@ -27,6 +27,7 @@ from app.agents.schemas import (
     ParsedJob,
     ParsedProject,
     ParsedResume,
+    ParsedSection,
     PendingQuestion,
     SectionDifference,
     SuggestedResumeGap,
@@ -42,6 +43,10 @@ from app.agents.schemas import (
 )
 from app.infrastructure.documents import normalize_skill, skill_aliases, skills_match
 from app.infrastructure.openai_client import OpenAIClient
+
+# GitHub repositories are extra evidence, not résumé content, so only the most
+# relevant few are appended after the candidate's own projects.
+GITHUB_PROJECT_SUPPLEMENT_LIMIT = 3
 
 
 def _contains_excluded(text: str, excluded: list[str]) -> bool:
@@ -828,18 +833,29 @@ class ResumeTailoringAgent(BaseAgent):
                 )
             )
 
-        # Projects: pick 1–3 most relevant
-        scored_projects: list[tuple[int, dict[str, Any]]] = []
-        for p in project_pool:
-            score = sum(
+        # Projects: every project the candidate already wrote down is kept — only
+        # the ordering changes. GitHub repos are supplements, so those are capped.
+        def project_score(p: dict[str, Any]) -> int:
+            return sum(
                 1
                 for term in job_terms
                 if skills_match(p.get("technologies") or [], term)
                 or normalize_skill(term) in normalize_skill(p.get("description") or "")
             )
-            scored_projects.append((score, p))
-        scored_projects.sort(key=lambda x: (-x[0], x[1].get("name") or ""))
-        selected = [p for _, p in scored_projects[:3]]
+
+        def by_relevance(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return sorted(items, key=lambda p: (-project_score(p), p.get("name") or ""))
+
+        own_projects = by_relevance(
+            [p for p in project_pool if (p.get("source") or "resume") != "github"]
+        )
+        github_projects = by_relevance(
+            [p for p in project_pool if (p.get("source") or "resume") == "github"]
+        )
+        relevant_github = [p for p in github_projects if project_score(p) > 0]
+        if not own_projects and not relevant_github:
+            relevant_github = github_projects
+        selected = own_projects + relevant_github[:GITHUB_PROJECT_SUPPLEMENT_LIMIT]
 
         tailored_projects: list[TailoredProject] = []
         for p in selected:
@@ -908,7 +924,8 @@ class ResumeTailoringAgent(BaseAgent):
             except Exception:
                 self.log.warning("llm_phrasing_skipped")
 
-        # Education / languages / certifications / personal_info — copy as-is
+        # Education / languages / certifications / personal_info and any section
+        # without a dedicated field are carried over untouched.
         education = [
             ParsedEducation.model_validate(e.model_dump())
             for e in resume.education
@@ -916,6 +933,10 @@ class ResumeTailoringAgent(BaseAgent):
         certifications = [
             ParsedCertification.model_validate(c.model_dump())
             for c in resume.certifications
+        ]
+        additional_sections = [
+            ParsedSection.model_validate(s.model_dump())
+            for s in resume.additional_sections
         ]
 
         return TailoredResumeContent(
@@ -927,6 +948,7 @@ class ResumeTailoringAgent(BaseAgent):
             education=education,
             languages=list(resume.languages or []),
             certifications=certifications,
+            additional_sections=additional_sections,
         )
 
     def _deterministic_summary(
@@ -1039,14 +1061,20 @@ class ResumeTailoringAgent(BaseAgent):
         for idx, exp in enumerate(experience):
             if idx >= len(phrased.experience_achievements):
                 break
+            rephrased = phrased.experience_achievements[idx]
+            # Rephrasing may reword a bullet but must never remove one, so each
+            # original bullet is kept whenever its rewrite is missing or ungrounded.
             new_bullets = []
-            for bullet in phrased.experience_achievements[idx]:
-                if _text_grounded(
-                    bullet,
+            for b_idx, original_bullet in enumerate(exp.achievements):
+                candidate = rephrased[b_idx].strip() if b_idx < len(rephrased) else ""
+                if candidate and _text_grounded(
+                    candidate,
                     exp.achievements + [exp.description] + evidenced_skills,
                     evidenced_skills,
                 ):
-                    new_bullets.append(bullet.strip())
+                    new_bullets.append(candidate)
+                else:
+                    new_bullets.append(original_bullet)
             if new_bullets:
                 exp.achievements = new_bullets
                 exp.evidence_audit = [
@@ -1069,14 +1097,18 @@ class ResumeTailoringAgent(BaseAgent):
                 ):
                     proj.description = desc
             if idx < len(phrased.project_bullets):
+                rephrased = phrased.project_bullets[idx]
                 bullets = []
-                for b in phrased.project_bullets[idx][:3]:
-                    if _text_grounded(
-                        b,
+                for b_idx, original_bullet in enumerate(proj.bullets):
+                    candidate = rephrased[b_idx].strip() if b_idx < len(rephrased) else ""
+                    if candidate and _text_grounded(
+                        candidate,
                         [proj.description, *proj.bullets] + evidenced_skills,
                         evidenced_skills,
                     ):
-                        bullets.append(b.strip())
+                        bullets.append(candidate)
+                    else:
+                        bullets.append(original_bullet)
                 if bullets:
                     proj.bullets = bullets
         return summary, experience, projects
@@ -1167,7 +1199,7 @@ class ResumeTailoringAgent(BaseAgent):
                     section="projects",
                     before=before_projects,
                     after=after_projects,
-                    change_reason="Selected 1–3 most relevant projects; reframed descriptions from source",
+                    change_reason="Kept all your projects, ordered the most job-relevant first, and reframed descriptions from source",
                 )
             )
         for idx, exp in enumerate(draft.experience):

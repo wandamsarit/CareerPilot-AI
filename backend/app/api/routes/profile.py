@@ -157,6 +157,29 @@ async def list_resumes(
     return await service.list_resumes(user.id)
 
 
+@router.post("/resumes/{resume_id}/reparse", response_model=ResumeUploadResponse)
+async def reparse_resume(
+    resume_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    storage: ObjectStorage = Depends(get_storage),
+    orchestrator: OrchestratorAgent = Depends(get_orchestrator),
+    openai: OpenAIClient = Depends(get_openai),
+):
+    service = ResumeService(db, storage, orchestrator, openai)
+    try:
+        resume = await service.reparse(user, resume_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Re-parse failed: {exc}") from exc
+
+    return ResumeUploadResponse(
+        resume=ResumeOut.model_validate(resume),
+        message="Resume re-parsed from the stored file.",
+    )
+
+
 @router.get("/resumes/{resume_id}/download")
 async def download_original_resume(
     resume_id: UUID,

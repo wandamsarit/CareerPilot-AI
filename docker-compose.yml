@@ -65,8 +65,9 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://careerpilot:careerpilot@db:5432/careerpilot
-      DATABASE_URL_SYNC: postgresql://careerpilot:careerpilot@db:5432/careerpilot
+      # Prefer DATABASE_* from .env (e.g. Supabase). Fall back to local Compose DB.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://careerpilot:careerpilot@db:5432/careerpilot}
+      DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql://careerpilot:careerpilot@db:5432/careerpilot}
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://minio:9000
       CORS_ORIGINS: http://localhost:3000
@@ -75,8 +76,6 @@ services:
     volumes:
       - ./backend:/app
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       minio-init:
@@ -92,15 +91,13 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://careerpilot:careerpilot@db:5432/careerpilot
-      DATABASE_URL_SYNC: postgresql://careerpilot:careerpilot@db:5432/careerpilot
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://careerpilot:careerpilot@db:5432/careerpilot}
+      DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql://careerpilot:careerpilot@db:5432/careerpilot}
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://minio:9000
     volumes:
       - ./backend:/app
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       api:

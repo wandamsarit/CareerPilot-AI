@@ -5,11 +5,11 @@ export default function HomePage() {
     <main className="relative min-h-screen overflow-hidden bg-horizon">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-24 h-px bg-gradient-to-r from-transparent via-sea-500/40 to-transparent animate-drift"
+        className="pointer-events-none absolute inset-x-0 top-24 h-px bg-gradient-to-r from-transparent via-sea-500/25 to-transparent animate-drift"
       />
       <div
         aria-hidden
-        className="pointer-events-none absolute -left-32 top-1/3 h-72 w-72 rounded-full bg-sea-500/20 blur-3xl animate-pulse-glow"
+        className="pointer-events-none absolute -left-32 top-1/3 h-72 w-72 rounded-full bg-sea-500/15 blur-3xl animate-pulse-glow"
       />
 
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
@@ -56,7 +56,7 @@ export default function HomePage() {
       {/* Atmospheric visual plane — navigation horizon */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[42vh] bg-[linear-gradient(180deg,transparent,rgba(26,155,142,0.08)_40%,rgba(7,11,20,0.95)),repeating-linear-gradient(90deg,transparent,transparent_48px,rgba(61,214,195,0.04)_49px,transparent_50px)]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[42vh] bg-[linear-gradient(180deg,transparent,rgba(210,137,160,0.08)_40%,rgba(247,231,224,0.92)),repeating-linear-gradient(90deg,transparent,transparent_48px,rgba(185,87,124,0.035)_49px,transparent_50px)]"
       />
     </main>
   );

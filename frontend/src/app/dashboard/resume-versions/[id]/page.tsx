@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { authApi, clearTokens, jobsApi } from "@/lib/api";
+import { AppHeader } from "@/components/app-header";
 
 type VersionContent = {
   status?: string;
@@ -35,6 +36,8 @@ type VersionContent = {
       end_date?: string;
     }>;
     languages?: string[];
+    certifications?: Array<{ name?: string; issuer?: string; date?: string }>;
+    additional_sections?: Array<{ title?: string; content?: string[] }>;
   };
   differences?: Array<{
     section: string;
@@ -85,19 +88,15 @@ export default function ResumeVersionDetailPage() {
 
   return (
     <main className="min-h-screen bg-horizon">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <Link href="/" className="font-display text-xl text-mist-50">
-          CareerPilot<span className="text-sea-400"> AI</span>
-        </Link>
+      <AppHeader email={me.data?.email} />
+
+      <div className="mx-auto max-w-6xl space-y-8 px-6 pb-16 pt-10">
         <Link
           href="/dashboard/resume-versions"
-          className="text-sm text-mist-300 hover:text-mist-50"
+          className="text-sm text-sea-500 hover:text-sea-600"
         >
           ← All versions
         </Link>
-      </header>
-
-      <div className="mx-auto max-w-6xl space-y-8 px-6 pb-16">
         {version.isError || !version.data ? (
           <p className="text-red-300">Version not found.</p>
         ) : (
@@ -252,6 +251,21 @@ export default function ResumeVersionDetailPage() {
               </section>
             )}
 
+            {!!resume?.certifications?.length && (
+              <section className="border border-white/5 bg-ink-800/40 p-6">
+                <h2 className="font-display text-xl text-mist-50">
+                  Certifications
+                </h2>
+                <ul className="mt-3 space-y-2 text-sm text-mist-300">
+                  {resume.certifications.map((c) => (
+                    <li key={c.name}>
+                      {[c.name, c.issuer, c.date].filter(Boolean).join(" — ")}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {!!resume?.languages?.length && (
               <section className="border border-white/5 bg-ink-800/40 p-6">
                 <h2 className="font-display text-xl text-mist-50">Languages</h2>
@@ -260,6 +274,18 @@ export default function ResumeVersionDetailPage() {
                 </p>
               </section>
             )}
+
+            {(resume?.additional_sections || []).map((s) => (
+              <section
+                key={s.title}
+                className="border border-white/5 bg-ink-800/40 p-6"
+              >
+                <h2 className="font-display text-xl text-mist-50">{s.title}</h2>
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  {(s.content || []).join(" ")}
+                </p>
+              </section>
+            ))}
 
             {!!content.differences?.length && (
               <section className="border border-white/5 bg-ink-800/40 p-6">

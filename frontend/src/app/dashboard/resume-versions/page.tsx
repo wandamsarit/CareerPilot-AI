@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { authApi, clearTokens, jobsApi } from "@/lib/api";
+import { AppHeader } from "@/components/app-header";
 
 function formatDate(iso: string) {
   try {
@@ -70,25 +71,9 @@ export default function ResumeVersionsPage() {
 
   return (
     <main className="min-h-screen bg-horizon">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <Link href="/" className="font-display text-xl text-mist-50">
-          CareerPilot<span className="text-sea-400"> AI</span>
-        </Link>
-        <div className="flex items-center gap-4 text-sm text-mist-300">
-          <Link href="/dashboard" className="hover:text-mist-50">
-            Dashboard
-          </Link>
-          <Link href="/profile" className="hover:text-mist-50">
-            Profile
-          </Link>
-          <Link href="/applications" className="hover:text-mist-50">
-            Applications
-          </Link>
-          <span>{me.data?.email}</span>
-        </div>
-      </header>
+      <AppHeader email={me.data?.email} />
 
-      <div className="mx-auto max-w-6xl space-y-8 px-6 pb-16">
+      <div className="mx-auto max-w-6xl space-y-8 px-6 pb-16 pt-10">
         <section>
           <p className="text-xs uppercase tracking-wider text-sea-400">
             <Link href="/dashboard" className="hover:underline">

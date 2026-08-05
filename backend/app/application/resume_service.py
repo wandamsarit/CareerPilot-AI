@@ -99,6 +99,52 @@ class ResumeService:
         await self._maybe_merge(user.id)
         return resume
 
+    async def reparse(self, user: User, resume_id: UUID) -> Resume:
+        """Re-run parsing on the stored text.
+
+        Onboarding parses can be degraded when the LLM is rate-limited, so this
+        lets the candidate rebuild the structured data without re-uploading.
+        """
+        result = await self.db.execute(
+            select(Resume).where(Resume.id == resume_id, Resume.user_id == user.id)
+        )
+        resume = result.scalar_one_or_none()
+        if resume is None:
+            raise ValueError("Resume not found")
+
+        raw_text = resume.raw_text
+        if not raw_text:
+            data = self.storage.download(resume.storage_key)
+            raw_text = extract_text(data, resume.content_type, resume.original_filename)
+            resume.raw_text = raw_text
+        if not raw_text:
+            raise ValueError("No resume text available to parse")
+
+        parse_result = await self.orchestrator.parse_resume(
+            AgentContext(user_id=user.id),
+            text=raw_text,
+            language=resume.language.value,
+        )
+        resume.parsed_data = parse_result.data.get("parsed", {})
+        self.db.add(
+            AuditLog(
+                user_id=user.id,
+                entity_type="resume",
+                action="reparse",
+                original_text=raw_text[:2000],
+                modified_text=str(resume.parsed_data)[:2000],
+                evidence_source="resume",
+                ai_model=parse_result.audit[0].get("ai_model")
+                if parse_result.audit
+                else None,
+                user_approved=True,
+                metadata_={"language": resume.language.value},
+            )
+        )
+        await self.db.flush()
+        await self._maybe_merge(user.id)
+        return resume
+
     async def _maybe_merge(self, user_id: UUID) -> None:
         result = await self.db.execute(
             select(Resume).where(

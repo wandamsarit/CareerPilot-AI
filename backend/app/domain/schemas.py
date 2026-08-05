@@ -23,18 +23,32 @@ class UserLogin(BaseModel):
     password: str
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 
 class ForgotPasswordResponse(BaseModel):
     message: str
+    # Populated only outside production, where no mailer is wired up yet.
     reset_token: Optional[str] = None
 
 
 class ResetPasswordRequest(BaseModel):
     reset_token: str
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class MessageResponse(BaseModel):
+    message: str
 
 
 class TokenResponse(BaseModel):

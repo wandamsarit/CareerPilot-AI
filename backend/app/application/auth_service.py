@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from uuid import UUID
-import hashlib
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.models import (
@@ -21,12 +22,36 @@ from app.domain.models import (
 from app.domain.schemas import OnboardingRequest, ProfileUpdateRequest
 from app.infrastructure.security import (
     create_access_token,
-    create_refresh_token,
     create_password_reset_token,
+    create_refresh_token,
     decode_token,
     hash_password,
+    password_fingerprint,
     verify_password,
 )
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _dedupe_languages(entries: list[str]) -> list[str]:
+    """Collapse "Hebrew" into "Hebrew - Native", keeping the richer entry."""
+    best: dict[str, str] = {}
+    order: list[str] = []
+    for entry in entries:
+        text = (entry or "").strip()
+        if not text:
+            continue
+        key = re.split(r"[-–—:,(]", text)[0].strip().lower()
+        if not key:
+            continue
+        if key not in best:
+            order.append(key)
+            best[key] = text
+        elif len(text) > len(best[key]):
+            best[key] = text
+    return [best[k] for k in order]
 
 
 class AuthService:
@@ -34,26 +59,98 @@ class AuthService:
         self.db = db
 
     async def register(self, email: str, password: str, full_name: str | None) -> User:
-        existing = await self.db.execute(select(User).where(User.email == email))
+        normalized = normalize_email(email)
+        existing = await self.db.execute(select(User).where(User.email == normalized))
         if existing.scalar_one_or_none():
             raise ValueError("Email already registered")
         user = User(
-            email=email.lower(),
+            email=normalized,
             hashed_password=hash_password(password),
             full_name=full_name,
         )
         self.db.add(user)
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise ValueError("Email already registered") from exc
         profile = CandidateProfile(user_id=user.id)
         self.db.add(profile)
         await self.db.flush()
         return user
 
     async def authenticate(self, email: str, password: str) -> User:
-        result = await self.db.execute(select(User).where(User.email == email.lower()))
+        result = await self.db.execute(
+            select(User).where(User.email == normalize_email(email))
+        )
         user = result.scalar_one_or_none()
         if not user or not verify_password(password, user.hashed_password):
             raise ValueError("Invalid email or password")
+        if not user.is_active:
+            raise ValueError("Account is disabled")
+        return user
+
+    async def refresh(self, refresh_token: str) -> User:
+        try:
+            payload = decode_token(refresh_token)
+        except ValueError as exc:
+            raise ValueError("Invalid or expired refresh token") from exc
+        if payload.get("type") != "refresh":
+            raise ValueError("Invalid or expired refresh token")
+        try:
+            user_id = UUID(str(payload["sub"]))
+        except (KeyError, ValueError) as exc:
+            raise ValueError("Invalid or expired refresh token") from exc
+
+        result = await self.db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        if user is None or not user.is_active:
+            raise ValueError("Invalid or expired refresh token")
+        return user
+
+    async def request_password_reset(self, email: str) -> tuple[User, str] | None:
+        """Returns the user and a reset token, or None if the email is unknown.
+
+        Callers must not leak which of the two happened.
+        """
+        result = await self.db.execute(
+            select(User).where(User.email == normalize_email(email))
+        )
+        user = result.scalar_one_or_none()
+        if user is None or not user.is_active:
+            return None
+        return user, create_password_reset_token(user.id, user.hashed_password)
+
+    async def reset_password(self, token: str, new_password: str) -> User:
+        try:
+            payload = decode_token(token)
+        except ValueError as exc:
+            raise ValueError("Invalid or expired reset link") from exc
+        if payload.get("type") != "password_reset":
+            raise ValueError("Invalid or expired reset link")
+        try:
+            user_id = UUID(str(payload["sub"]))
+        except (KeyError, ValueError) as exc:
+            raise ValueError("Invalid or expired reset link") from exc
+
+        result = await self.db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        if user is None or not user.is_active:
+            raise ValueError("Invalid or expired reset link")
+        if payload.get("pwf") != password_fingerprint(user.hashed_password):
+            raise ValueError("This reset link has already been used")
+
+        user.hashed_password = hash_password(new_password)
+        await self.db.flush()
+        return user
+
+    async def change_password(
+        self, user: User, current_password: str, new_password: str
+    ) -> User:
+        if not verify_password(current_password, user.hashed_password):
+            raise ValueError("Current password is incorrect")
+        user.hashed_password = hash_password(new_password)
+        await self.db.flush()
         return user
 
     def issue_tokens(self, user: User) -> dict[str, str]:
@@ -62,30 +159,6 @@ class AuthService:
             "refresh_token": create_refresh_token(user.id),
             "token_type": "bearer",
         }
-
-    async def request_password_reset(self, email: str) -> str | None:
-        result = await self.db.execute(select(User).where(User.email == email.lower()))
-        user = result.scalar_one_or_none()
-        if not user:
-            return None
-        marker = hashlib.sha256(user.hashed_password.encode()).hexdigest()
-        return create_password_reset_token(user.id, marker)
-
-    async def reset_password(self, token: str, new_password: str) -> User:
-        try:
-            payload = decode_token(token)
-            if payload.get("type") != "password_reset":
-                raise ValueError
-            user_id = UUID(payload["sub"])
-        except Exception as exc:
-            raise ValueError("This password reset link is invalid or has expired.") from exc
-        user = await self.db.get(User, user_id)
-        marker = hashlib.sha256(user.hashed_password.encode()).hexdigest() if user else ""
-        if not user or marker != payload.get("password_marker"):
-            raise ValueError("This password reset link is invalid or has expired.")
-        user.hashed_password = hash_password(new_password)
-        await self.db.flush()
-        return user
 
 
 class ProfileService:
@@ -213,12 +286,10 @@ class ProfileService:
                 (en_data.get("skills") or []) + (he_data.get("skills") or [])
             )
         )
-        languages = list(
-            dict.fromkeys(
-                (en_data.get("languages") or [])
-                + (he_data.get("languages") or [])
-                + (profile.languages or [])
-            )
+        languages = _dedupe_languages(
+            (en_data.get("languages") or [])
+            + (he_data.get("languages") or [])
+            + (profile.languages or [])
         )
 
         structured = {
@@ -235,6 +306,8 @@ class ProfileService:
             + (he_data.get("certifications") or []),
             "projects": (en_data.get("projects") or [])
             + (he_data.get("projects") or []),
+            "additional_sections": (en_data.get("additional_sections") or [])
+            or (he_data.get("additional_sections") or []),
         }
 
         profile.personal_info = personal
