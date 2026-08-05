@@ -38,6 +38,16 @@ def create_refresh_token(subject: str | UUID) -> str:
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
 
+def create_password_reset_token(subject: str | UUID, password_marker: str) -> str:
+    settings = get_settings()
+    expire = datetime.now(timezone.utc) + timedelta(minutes=15)
+    payload = {
+        "sub": str(subject), "exp": expire, "type": "password_reset",
+        "password_marker": password_marker,
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
+
+
 def decode_token(token: str) -> dict[str, Any]:
     settings = get_settings()
     try:

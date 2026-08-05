@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from uuid import UUID
+import hashlib
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +22,8 @@ from app.domain.schemas import OnboardingRequest
 from app.infrastructure.security import (
     create_access_token,
     create_refresh_token,
+    create_password_reset_token,
+    decode_token,
     hash_password,
     verify_password,
 )
@@ -59,6 +62,30 @@ class AuthService:
             "refresh_token": create_refresh_token(user.id),
             "token_type": "bearer",
         }
+
+    async def request_password_reset(self, email: str) -> str | None:
+        result = await self.db.execute(select(User).where(User.email == email.lower()))
+        user = result.scalar_one_or_none()
+        if not user:
+            return None
+        marker = hashlib.sha256(user.hashed_password.encode()).hexdigest()
+        return create_password_reset_token(user.id, marker)
+
+    async def reset_password(self, token: str, new_password: str) -> User:
+        try:
+            payload = decode_token(token)
+            if payload.get("type") != "password_reset":
+                raise ValueError
+            user_id = UUID(payload["sub"])
+        except Exception as exc:
+            raise ValueError("This password reset link is invalid or has expired.") from exc
+        user = await self.db.get(User, user_id)
+        marker = hashlib.sha256(user.hashed_password.encode()).hexdigest() if user else ""
+        if not user or marker != payload.get("password_marker"):
+            raise ValueError("This password reset link is invalid or has expired.")
+        user.hashed_password = hash_password(new_password)
+        await self.db.flush()
+        return user
 
 
 class ProfileService:
