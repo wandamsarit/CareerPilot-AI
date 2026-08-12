@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import html
 import re
 from typing import Any, Optional
 
@@ -30,6 +31,19 @@ def _clean(text: Any) -> str:
         .replace("<", "&lt;")
         .replace(">", "&gt;")
     )
+
+
+def _link(label: str, target: str) -> str:
+    target = str(target or "").strip()
+    if not target:
+        return ""
+    if target.startswith("mailto:"):
+        href = target
+    elif "@" in target and not target.startswith(("http://", "https://")):
+        href = f"mailto:{target}"
+    else:
+        href = target if target.startswith(("http://", "https://")) else f"https://{target}"
+    return f'<a href="{html.escape(href, quote=True)}" color="#111111">{html.escape(label)}</a>'
 
 
 def _join_dates(start: str = "", end: str = "") -> str:
@@ -103,6 +117,7 @@ def merge_resume_for_pdf(
         "github": personal.get("github")
         or personal.get("github_url")
         or profile_pi.get("github")
+        or profile_pi.get("github_url")
         or github_url
         or "",
         "website": personal.get("website")
@@ -223,6 +238,19 @@ def build_resume_pdf(data: dict[str, Any]) -> bytes:
         ]
         if p
     ]
+    contact_markup = [
+        part for part in [
+            _link(str(pi.get("email") or ""), str(pi.get("email") or "")),
+            _clean(pi.get("phone")) if pi.get("phone") else "",
+            _clean(pi.get("location")) if pi.get("location") else "",
+            _link("LinkedIn", str(pi.get("linkedin") or "")),
+            _link("GitHub", str(pi.get("github") or "")),
+            _link("Portfolio", str(pi.get("website") or "")),
+        ] if part
+    ]
+    if contact_markup:
+        story.append(Paragraph(" &nbsp;|&nbsp; ".join(contact_markup), contact_style))
+    contact_parts = []  # rendered above with labeled, clickable links
     if contact_parts:
         story.append(Paragraph(_clean("  ·  ".join(contact_parts)), contact_style))
 

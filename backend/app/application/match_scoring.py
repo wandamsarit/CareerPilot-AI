@@ -13,13 +13,13 @@ from app.infrastructure.documents import (
 
 
 WEIGHTS = {
-    "required_skills": 0.40,
-    "technical_skills": 0.20,
+    "required_skills": 0.60,
+    "technical_skills": 0.10,
     "experience": 0.15,
-    "projects": 0.10,
-    "education": 0.05,
-    "languages": 0.05,
-    "location": 0.05,
+    "projects": 0.05,
+    "education": 0.03,
+    "languages": 0.03,
+    "location": 0.04,
 }
 
 # Soft-skill / non-learnable requirement patterns — recommend practice, not a course
@@ -34,6 +34,11 @@ _SOFT_PATTERNS = (
     "customer-focused",
     "ambiguity",
     "assertive",
+    "independently learn",
+    "learn new technolog",
+    "analytical thinking",
+    "curiosity",
+    "desire to grow",
 )
 
 
@@ -71,11 +76,9 @@ def normalize_requirement_pool(
 
     if sentence_reqs:
         extracted = extract_atomic_skills(required_skills + preferred_skills)
-        required_atomic = list(
-            dict.fromkeys(short_reqs + list(technologies or []) + extracted)
-        )
+        required_atomic = list(dict.fromkeys(short_reqs + extracted))
     else:
-        required_atomic = list(dict.fromkeys(required_skills + list(technologies or [])))
+        required_atomic = list(dict.fromkeys(required_skills))
 
     preferred_atomic = list(
         dict.fromkeys(
@@ -143,9 +146,40 @@ def score_required_skills(
     required: list[str], candidate_skills: list[str]
 ) -> tuple[float, int, int]:
     if not required:
-        return 1.0, 0, 0
+        return 0.0, 0, 0
     matched = sum(1 for r in required if skills_match(candidate_skills, r))
     return _ratio(matched, len(required)), matched, len(required)
+
+
+def score_required_requirements(
+    required: list[str],
+    candidate_skills: list[str],
+    *,
+    has_education: bool,
+    has_projects: bool,
+    confirmed_facts: list[str],
+) -> tuple[float, int, int]:
+    """Score true requirement clauses, preserving OR semantics in sentences."""
+    scorable = [item for item in required if not _is_soft_requirement(item)]
+    if not scorable:
+        return 0.0, 0, 0
+
+    evidence = list(candidate_skills) + list(confirmed_facts)
+    matched = 0
+    for requirement in scorable:
+        lower = requirement.lower()
+        if any(word in lower for word in ("degree", "bachelor", "b.sc", "bsc")):
+            covered = has_education
+        elif any(word in lower for word in ("personal project", "academic", "freelance", "volunteer project")):
+            covered = has_projects
+        elif "api" in lower:
+            covered = any("api" in normalize_skill(skill) for skill in evidence)
+        else:
+            # Long clauses such as "JavaScript or TypeScript" match when any
+            # evidenced skill satisfies the clause.
+            covered = skills_match(evidence, requirement)
+        matched += int(covered)
+    return _ratio(matched, len(scorable)), matched, len(scorable)
 
 
 def score_technical_skills(
@@ -153,7 +187,7 @@ def score_technical_skills(
 ) -> tuple[float, int, int]:
     pool = list(dict.fromkeys(technologies + preferred))
     if not pool:
-        return 1.0, 0, 0
+        return 0.0, 0, 0
     matched = sum(1 for t in pool if skills_match(candidate_skills, t))
     return _ratio(matched, len(pool)), matched, len(pool)
 
@@ -418,17 +452,28 @@ def calculate_match_score(
     confirmed_facts: list[str],
     required_languages: Optional[list[str]] = None,
 ) -> MatchResult:
+    evidenced_skills = list(
+        dict.fromkeys(
+            list(candidate_skills)
+            + [skill for project in project_technologies for skill in project]
+        )
+    )
     required_atomic, preferred_atomic = normalize_requirement_pool(
         required_skills, preferred_skills, technologies
     )
 
-    req_score, req_matched, req_total = score_required_skills(
-        required_atomic, candidate_skills
+    requirement_units = list(required_skills or required_atomic)
+    req_score, req_matched, req_total = score_required_requirements(
+        requirement_units,
+        evidenced_skills,
+        has_education=has_education,
+        has_projects=bool(project_technologies),
+        confirmed_facts=confirmed_facts,
     )
     tech_score, tech_matched, tech_total = score_technical_skills(
         list(dict.fromkeys(list(technologies or []) + required_atomic)),
         preferred_atomic,
-        candidate_skills,
+        evidenced_skills,
     )
     exp_score = score_experience(job_seniority, candidate_seniority, years_experience)
     proj_score = score_projects(
@@ -464,12 +509,27 @@ def calculate_match_score(
         + lang_score * WEIGHTS["languages"]
         + loc_score * WEIGHTS["location"]
     )
-    score = round(max(1.0, min(10.0, weighted * 10)), 1)
+    raw_score = weighted * 10
+    # Required qualifications are gates: secondary strengths cannot hide
+    # a large required-skill gap.
+    if req_total == 0:
+        score_ceiling = 3.0
+    elif req_score < 0.25:
+        score_ceiling = 4.0
+    elif req_score < 0.50:
+        score_ceiling = 5.5
+    elif req_score < 0.70:
+        score_ceiling = 7.0
+    elif req_score < 0.85:
+        score_ceiling = 8.5
+    else:
+        score_ceiling = 10.0
+    score = round(max(1.0, min(score_ceiling, raw_score)), 1)
 
     keyword_analysis = classify_keywords(
         required_skills=required_atomic,
         preferred_skills=preferred_atomic,
-        candidate_skills=candidate_skills,
+        candidate_skills=evidenced_skills,
         confirmed_facts=confirmed_facts,
     )
     keyword_analysis["atomic_required"] = required_atomic
@@ -481,7 +541,7 @@ def calculate_match_score(
         required_atomic=required_atomic,
         preferred_atomic=preferred_atomic,
         original_requirements=required_skills,
-        candidate_skills=candidate_skills,
+        candidate_skills=evidenced_skills,
         keyword_analysis=keyword_analysis,
     )
 
@@ -496,6 +556,19 @@ def calculate_match_score(
         f"Education: {breakdown['education']}/10 × 5%. "
         f"Languages: {breakdown['languages']}/10 × 5%. "
         f"Location: {breakdown['location']}/10 × 5%."
+    )
+
+    explanation = (
+        f"Match score {score}/10. "
+        f"Required skills: {req_matched}/{req_total} matched "
+        f"({breakdown['required_skills']}/10 x 60%). "
+        f"Technical overlap: {tech_matched}/{tech_total} "
+        f"({breakdown['technical_skills']}/10 x 10%). "
+        f"Experience fit: {breakdown['experience']}/10 x 15%. "
+        f"Projects: {breakdown['projects']}/10 x 5%. "
+        f"Education: {breakdown['education']}/10 x 3%. "
+        f"Languages: {breakdown['languages']}/10 x 3%. "
+        f"Location: {breakdown['location']}/10 x 4%."
     )
 
     return MatchResult(

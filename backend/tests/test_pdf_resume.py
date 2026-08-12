@@ -82,3 +82,32 @@ def test_build_resume_pdf_returns_pdf_bytes():
     pdf = build_resume_pdf(data)
     assert pdf[:4] == b"%PDF"
     assert len(pdf) > 500
+
+
+def test_pdf_header_contains_phone_and_clickable_profile_links():
+    import io
+    from pypdf import PdfReader
+
+    data = merge_resume_for_pdf(
+        tailored_content={"resume": {"personal_info": {}}},
+        full_name="Chen Asraf",
+        email="chen@example.com",
+        personal_info={
+            "phone": "052-3059991",
+            "linkedin": "https://linkedin.com/in/chen-asraf",
+            "github_url": "https://github.com/chenasraf",
+        },
+    )
+    pdf = build_resume_pdf(data)
+    reader = PdfReader(io.BytesIO(pdf))
+    text = "".join(page.extract_text() or "" for page in reader.pages)
+    uris = [
+        annotation.get_object().get("/A", {}).get("/URI")
+        for page in reader.pages
+        for annotation in (page.get("/Annots") or [])
+    ]
+    assert "052-3059991" in text
+    assert "LinkedIn" in text
+    assert "GitHub" in text
+    assert "https://linkedin.com/in/chen-asraf" in uris
+    assert "https://github.com/chenasraf" in uris

@@ -10,6 +10,7 @@ from app.agents.job_analyzer import (
     JobAnalyzerAgent,
     JobFetchBlockedError,
     _looks_like_bot_wall,
+    _normalize_job_url,
 )
 
 
@@ -132,3 +133,62 @@ def test_bot_wall_detection():
     assert _looks_like_bot_wall("Please verify you are human to continue")
     assert _looks_like_bot_wall("Access Denied")
     assert not _looks_like_bot_wall("We are hiring a backend engineer with Python")
+
+
+def test_heuristic_does_not_match_go_inside_growing():
+    from app.agents.job_analyzer import _heuristic_job_parse
+
+    parsed = _heuristic_job_parse("Join our growing backend team using Python.")
+    assert "python" in parsed.required_skills
+    assert "go" not in parsed.required_skills
+
+
+def test_linkedin_search_result_url_normalizes_to_job_detail():
+    url = (
+        "https://www.linkedin.com/jobs/search-results/"
+        "?currentJobId=4445830965&trackingId=ignored"
+    )
+    assert _normalize_job_url(url) == (
+        "https://www.linkedin.com/jobs/view/4445830965/"
+    )
+
+
+def test_linkedin_public_description_excludes_recommended_jobs():
+    from app.agents.job_analyzer import _extract_job_metadata
+
+    html = """
+    <title>Centrical hiring Backend Developer in Israel | LinkedIn</title>
+    <div class="show-more-less-html__markup relative overflow-hidden">
+      <p>Requirements</p><ul><li>C# and .NET Core</li><li>MongoDB</li></ul>
+    </div>
+    <aside>Similar job requiring Python and Kubernetes</aside>
+    """
+    metadata = _extract_job_metadata(
+        html, "https://www.linkedin.com/jobs/view/4445830965/"
+    )
+    assert "C# and .NET Core" in metadata["description"]
+    assert "Python" not in metadata["description"]
+
+
+@pytest.mark.asyncio
+async def test_linkedin_login_page_is_rejected_even_with_http_200():
+    html = """
+    <html><head>
+      <title>LinkedIn Login, Sign in | LinkedIn</title>
+      <meta property="og:description" content="Join the professional network">
+    </head><body>LinkedIn Login, Sign in. Email Password Sign in</body></html>
+    """
+    agent = JobAnalyzerAgent(_StubOpenAI())
+    client = AsyncMock()
+    client.get = AsyncMock(return_value=_mock_response(html))
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("app.agents.job_analyzer.httpx.AsyncClient", return_value=client):
+        result = await agent.run(
+            AgentContext(), url="https://www.linkedin.com/jobs/view/4445830965"
+        )
+
+    assert result.success is False
+    assert result.data["needs_manual_description"] is True
+    assert "paste" in " ".join(result.errors).lower()

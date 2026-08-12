@@ -13,6 +13,14 @@ def extract_text_from_pdf(data: bytes) -> str:
     for page in reader.pages:
         text = page.extract_text() or ""
         parts.append(text)
+        # Visible labels such as "LinkedIn" often hide their actual URL in a
+        # PDF link annotation. Preserve those URIs as parseable evidence.
+        for annotation in page.get("/Annots") or []:
+            obj = annotation.get_object()
+            action = obj.get("/A") or {}
+            uri = action.get("/URI")
+            if uri:
+                parts.append(str(uri))
     return "\n".join(parts).strip()
 
 
@@ -79,9 +87,9 @@ def skill_aliases(skill: str) -> set[str]:
         "mongo": {"mongodb", "mongo"},
         "gcp": {"gcp", "google cloud", "google cloud platform"},
         "google cloud": {"gcp", "google cloud"},
-        "c#": {"c#", "csharp", "c sharp", ".net"},
-        "csharp": {"c#", "csharp", ".net"},
-        ".net": {".net", "dotnet", "c#", "csharp"},
+        "c#": {"c#", "csharp", "c sharp"},
+        "csharp": {"c#", "csharp", "c sharp"},
+        ".net": {".net", "dotnet"},
         "express": {"express", "express.js", "expressjs"},
         "express.js": {"express", "express.js"},
         "javascript (es6+)": {"javascript", "js", "javascript (es6+)", "es6"},
@@ -102,7 +110,7 @@ def _token_in_text(token: str, text: str) -> bool:
     """Substring match with word-ish boundaries (avoid java∈javascript)."""
     if not token or len(token) < 2:
         return False
-    return re.search(rf"(?<![a-z0-9.#+]){re.escape(token)}(?![a-z0-9.#+])", text) is not None
+    return re.search(rf"(?<![a-z0-9#+]){re.escape(token)}(?![a-z0-9#+])", text) is not None
 
 
 def skills_match(candidate_skills: list[str], required: str) -> bool:

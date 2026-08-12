@@ -8,6 +8,7 @@ def test_skills_match_aliases():
     assert skills_match(["JavaScript", "Python"], "js")
     assert skills_match(["TypeScript"], "ts")
     assert not skills_match(["Python"], "java")
+    assert not skills_match(["C#"], ".NET")
 
 
 def test_normalize_skill():
@@ -57,6 +58,70 @@ def test_poor_match_scores_low():
     )
     assert result.score <= 5.0
     assert result.keyword_analysis["missing"] >= 2
+
+
+def test_empty_requirements_never_receive_a_high_score():
+    result = calculate_match_score(
+        required_skills=[], preferred_skills=[], technologies=[],
+        job_seniority=None, job_location=None,
+        job_description="LinkedIn Login, Sign in | LinkedIn",
+        candidate_skills=["Python", "SQL"], candidate_seniority="mid",
+        years_experience=3, project_technologies=[["Python"]],
+        has_education=True, candidate_languages=["English"],
+        preferred_locations=["Tel Aviv"], work_preference="hybrid",
+        confirmed_facts=[],
+    )
+    assert result.score <= 3.0
+    assert result.breakdown["required_skills"] == 0
+
+
+def test_required_skill_gaps_cap_otherwise_strong_dimensions():
+    result = calculate_match_score(
+        required_skills=["C#", ".NET Core", "SQL Server", "MongoDB", "AKKA", "Orleans"],
+        preferred_skills=["AWS"], technologies=["C#", ".NET", "MongoDB", "AWS"],
+        job_seniority="mid", job_location="Israel",
+        job_description="Backend role requiring 3+ years and event-driven microservices.",
+        candidate_skills=["C#", "Python", "SQL"], candidate_seniority="mid",
+        years_experience=3, project_technologies=[["Python", "SQL"]],
+        has_education=True, candidate_languages=["English", "Hebrew"],
+        preferred_locations=["Israel"], work_preference="hybrid",
+        confirmed_facts=[],
+    )
+    assert result.keyword_analysis["matched"] < result.keyword_analysis["missing"]
+    assert result.score <= 5.5
+
+
+def test_role_technologies_are_not_promoted_to_mandatory_requirements():
+    result = calculate_match_score(
+        required_skills=[
+            "Bachelor's degree in Computer Science or Software Engineering.",
+            "Knowledge of JavaScript or TypeScript.",
+            "Understanding of APIs and asynchronous programming.",
+            "Hands-on experience through a personal, academic, freelance, or volunteer project.",
+            "Ability to independently learn new technologies.",
+            "Analytical thinking, curiosity, and a desire to grow.",
+        ],
+        preferred_skills=[],
+        technologies=[
+            "JavaScript", "TypeScript", "C#", "REST APIs", "Webhooks",
+            "JSON", "LLMs", "Low-Code platforms", "RPA",
+        ],
+        job_seniority="junior", job_location="Center District, Israel",
+        job_description="Junior Intelligent Automation Engineer",
+        candidate_skills=["JavaScript", "REST APIs", "JSON", "LLMs"],
+        candidate_seniority="junior", years_experience=1,
+        project_technologies=[["JavaScript", "REST APIs", "JSON", "LLMs"]],
+        has_education=True, candidate_languages=["English", "Hebrew"],
+        preferred_locations=["Center District, Israel"], work_preference="any",
+        confirmed_facts=[],
+    )
+    assert result.breakdown["required_skills"] == 10.0
+    assert result.keyword_analysis["atomic_required"] == ["JavaScript", "TypeScript"]
+    assert all(
+        item["requirement"] not in {"RPA", "Low-Code platforms", "Webhooks"}
+        for item in result.keyword_analysis["items"]
+    )
+    assert result.score >= 8.5
 
 
 def test_score_is_deterministic():
