@@ -48,6 +48,16 @@ from app.infrastructure.openai_client import OpenAIClient
 # relevant few are appended after the candidate's own projects.
 GITHUB_PROJECT_SUPPLEMENT_LIMIT = 3
 
+_SOFT_TRAIT_TERMS = (
+    "independently learn", "learn new technolog", "analytical thinking",
+    "curiosity", "desire to grow",
+)
+
+
+def _is_soft_trait(text: str) -> bool:
+    lower = normalize_skill(text)
+    return any(term in lower for term in _SOFT_TRAIT_TERMS)
+
 
 def _contains_excluded(text: str, excluded: list[str]) -> bool:
     lower = text.lower()
@@ -533,8 +543,54 @@ class ResumeTailoringAgent(BaseAgent):
         for p in projects:
             project_techs.extend(p.get("technologies") or [])
 
+        def covered_item(
+            req: str,
+            category: str,
+            *,
+            section: str,
+            evidence_ref: str,
+            notes: str = "",
+        ) -> JobFitItem:
+            return JobFitItem(
+                requirement=req,
+                category=category,
+                status="covered",
+                evidence=[
+                    EvidenceClaim(
+                        claim=req,
+                        evidence_source="resume",
+                        evidence_ref=evidence_ref,
+                        section=section,
+                    )
+                ],
+                notes=notes,
+            )
+
         def classify(req: str, category: str) -> JobFitItem:
             evidence: list[EvidenceClaim] = []
+            lower = normalize_skill(req)
+
+            # Requirements can be evidenced by structured resume sections, not
+            # only by the flat skill list.
+            if any(token in lower for token in ("degree", "bachelor", "b.sc", "bsc")):
+                if resume.education:
+                    return covered_item(
+                        req, category, section="education", evidence_ref="education"
+                    )
+            if any(
+                token in lower
+                for token in ("personal project", "academic", "freelance", "volunteer project")
+            ) and projects:
+                return covered_item(
+                    req, category, section="projects", evidence_ref="projects"
+                )
+            if "api" in lower and any(
+                "api" in normalize_skill(skill)
+                for skill in list(evidenced_skills) + project_techs
+            ):
+                return covered_item(
+                    req, category, section="projects", evidence_ref="api_project"
+                )
             if skills_match(evidenced_skills, req):
                 matched = _canonical_skill_name(req, evidenced_skills)
                 evidence.append(
@@ -634,14 +690,13 @@ class ResumeTailoringAgent(BaseAgent):
         gaps: list[SuggestedResumeGap] = []
         clarification: PendingQuestion | None = None
 
+        # Clarification is reserved for missing mandatory requirements. Role
+        # technologies and preferred skills may inform suggestions, but they
+        # must not block tailoring or ask the user repetitive questions.
         gap_items = [
-            i
-            for i in job_fit_map
-            if i.status == "gap" and i.category in {"skill", "technology"}
+            i for i in job_fit_map if i.status == "gap" and i.category == "skill"
         ][:8]
-        preferred_gaps = [
-            i for i in job_fit_map if i.status == "gap" and i.category == "preferred"
-        ][:5]
+        preferred_gaps: list[JobFitItem] = []
 
         for item in gap_items + preferred_gaps:
             req = item.requirement
@@ -660,7 +715,20 @@ class ResumeTailoringAgent(BaseAgent):
                     related = skill
                     break
 
-            if item.category == "preferred":
+            soft_requirement = any(
+                token in normalize_skill(req)
+                for token in (
+                    "independently learn", "learn new technolog", "analytical thinking",
+                    "curiosity", "desire to grow",
+                )
+            )
+            if soft_requirement:
+                question = (
+                    f"The job explicitly requires {req}, but I cannot verify it from "
+                    "your evidence. Does this describe you? If yes, give one short "
+                    "example from work, studies, or a project that I can cite honestly."
+                )
+            elif item.category == "preferred":
                 question = (
                     f"The job lists {req} as preferred. I cannot verify it from your "
                     f"evidence. Have you used {req}? If yes, where?"
@@ -784,7 +852,7 @@ class ResumeTailoringAgent(BaseAgent):
                 ),
             )
             for s in ordered_skills
-            if not _contains_excluded(s, exclude_terms)
+            if not _contains_excluded(s, exclude_terms) and not _is_soft_trait(s)
         ]
 
         # Experience: immutable identity fields; reorder bullets by job relevance
@@ -896,8 +964,8 @@ class ResumeTailoringAgent(BaseAgent):
         top_skills = [s.name for s in tailored_skills[:6]]
         role = job.title or "the target role"
         company = job.company or "the company"
-        summary = self._deterministic_summary(
-            resume, role, company, top_skills, language
+        summary = self._requirements_only_summary(
+            resume, job, evidenced_skills, language
         )
 
         # Optional LLM phrasing (still audited)
@@ -950,6 +1018,68 @@ class ResumeTailoringAgent(BaseAgent):
             certifications=certifications,
             additional_sections=additional_sections,
         )
+
+    def _requirements_only_summary(
+        self,
+        resume: ParsedResume,
+        job: ParsedJob,
+        evidenced_skills: list[str],
+        language: str,
+    ) -> str:
+        """Build a summary only from structured evidence relevant to requirements."""
+        requirement_text = " ".join(job.required_skills)
+        evidence_pool = list(
+            dict.fromkeys(
+                list(resume.skills)
+                + [s for p in resume.projects for s in p.technologies]
+                + [s for e in resume.experience for s in e.technologies]
+                + list(evidenced_skills)
+            )
+        )
+        relevant: list[str] = []
+        for skill in evidence_pool:
+            if _is_soft_trait(skill):
+                continue
+            if skills_match([skill], requirement_text) or (
+                "api" in requirement_text.lower()
+                and "api" in normalize_skill(skill)
+            ):
+                if not skills_match(relevant, skill):
+                    relevant.append(skill)
+
+        education = next(
+            (
+                item for item in resume.education
+                if "computer science" in f"{item.degree} {item.field}".lower()
+            ),
+            resume.education[0] if resume.education else None,
+        )
+        if education:
+            degree = " ".join(
+                part for part in (education.degree, education.field) if part
+            ).strip()
+            opening = f"{degree or 'Computer Science'} graduate"
+        else:
+            opening = "Candidate"
+
+        requires_project = any(
+            token in requirement_text.lower()
+            for token in ("project", "academic", "freelance", "volunteer")
+        )
+        if requires_project and resume.projects:
+            opening += " with hands-on project experience"
+        if relevant:
+            opening += f" using {', '.join(relevant[:6])}"
+        parts = [opening + "."]
+
+        confirmed_traits = list(
+            dict.fromkeys(s for s in evidenced_skills if _is_soft_trait(s))
+        )
+        if confirmed_traits:
+            parts.append(
+                f"Confirmed strengths include {', '.join(confirmed_traits)}."
+            )
+        return " ".join(parts)[:800]
 
     def _deterministic_summary(
         self,
@@ -1053,10 +1183,8 @@ class ResumeTailoringAgent(BaseAgent):
             p.description for p in resume.projects
         ] + [p.description for p in projects]
 
-        if phrased.summary and _text_grounded(
-            phrased.summary, sources + evidenced_skills, evidenced_skills
-        ):
-            summary = phrased.summary.strip()
+        # Keep the summary deterministic. A broad claim copied from an old
+        # source summary is not sufficient evidence for a tailored claim.
 
         for idx, exp in enumerate(experience):
             if idx >= len(phrased.experience_achievements):

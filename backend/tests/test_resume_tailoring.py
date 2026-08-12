@@ -85,6 +85,51 @@ async def test_needs_clarification_returns_questions_only():
 
 
 @pytest.mark.asyncio
+async def test_questions_include_missing_soft_requirements_but_not_role_technologies():
+    job = {
+        "company": "hms",
+        "title": "Junior Intelligent Automation Engineer",
+        "location": "Center District, Israel",
+        "responsibilities": ["Develop automation solutions using Low-Code and RPA"],
+        "required_skills": [
+            "Bachelor's degree in Computer Science or Software Engineering.",
+            "Knowledge of JavaScript or TypeScript.",
+            "Understanding of APIs and asynchronous programming.",
+            "Hands-on experience through a personal, academic, freelance, or volunteer project.",
+            "Ability to independently learn new technologies.",
+            "Analytical thinking, curiosity, and a desire to grow.",
+        ],
+        "preferred_skills": [],
+        "seniority": "junior",
+        "keywords": ["Low-Code platforms", "RPA"],
+        "technologies": ["JavaScript", "TypeScript", "REST APIs", "Low-Code platforms", "RPA"],
+        "description": "Junior automation role",
+    }
+    resume = {
+        **SAMPLE_RESUME,
+        "summary": "Computer Science graduate, analytical and fast learner.",
+        "skills": [*SAMPLE_RESUME["skills"], "JavaScript", "REST APIs"],
+    }
+    agent = ResumeTailoringAgent(openai=None)
+    output = await agent.tailor(
+        language="en", job=job, resume=resume,
+        profile_skills=resume["skills"], projects=resume["projects"],
+        github_repos=[], confirmed_facts=[],
+    )
+
+    assert output.status == "needs_clarification"
+    question_topics = {q.topic for q in output.pending_questions}
+    assert "Ability to independently learn new technologies." in question_topics
+    assert "Analytical thinking, curiosity, and a desire to grow." in question_topics
+    assert "Low-Code platforms" not in question_topics
+    assert "RPA" not in question_topics
+    assert all(
+        q.related_requirement in job["required_skills"]
+        for q in output.pending_questions
+    )
+
+
+@pytest.mark.asyncio
 async def test_never_adds_unverifiable_skill_in_draft():
     agent = ResumeTailoringAgent(openai=None)
     # Decline Kubernetes so gap is answered without inventing
@@ -361,6 +406,37 @@ def test_rephrasing_keeps_every_achievement_bullet():
     )
     assert len(merged[0].achievements) == 2
     assert "Containerized services with Docker" in merged[0].achievements
+
+
+def test_summary_uses_requirements_and_structured_evidence_not_source_claims():
+    from app.agents.resume_tailoring import ResumeTailoringAgent as Agent
+    from app.agents.schemas import ParsedJob, ParsedResume
+
+    resume = ParsedResume.model_validate({
+        **SAMPLE_RESUME,
+        "summary": "Candidate with professional experience in software development.",
+        "skills": [*SAMPLE_RESUME["skills"], "JavaScript", "Python"],
+    })
+    job = ParsedJob.model_validate({
+        **SAMPLE_JOB,
+        "required_skills": [
+            "Bachelor's degree in Computer Science.",
+            "Knowledge of JavaScript or TypeScript.",
+            "Understanding of APIs and asynchronous programming.",
+            "Hands-on experience through a personal or academic project.",
+        ],
+        "technologies": ["C#", "RPA", "Low-Code platforms"],
+    })
+    summary = Agent(openai=None)._requirements_only_summary(
+        resume, job, [*resume.skills, "TypeScript", "REST APIs"], "en"
+    )
+
+    assert "professional experience in software development" not in summary.lower()
+    assert "B.Sc. Computer Science graduate" in summary
+    assert "hands-on project experience" in summary
+    assert "JavaScript" in summary or "TypeScript" in summary
+    assert "C#" not in summary
+    assert "RPA" not in summary
 
 
 def test_format_tailor_task_prompt_fills_placeholders():

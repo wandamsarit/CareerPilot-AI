@@ -4,7 +4,7 @@ import re
 import html as html_lib
 import json
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -46,12 +46,29 @@ _BOT_WALL_MARKERS = (
     "captcha",
     "cloudflare",
     "unusual traffic",
+    "linkedin login, sign in",
+    "sign in | linkedin",
+)
+
+_LOGIN_PAGE_MARKERS = (
+    "linkedin login, sign in",
+    "sign in | linkedin",
 )
 
 
 def _looks_like_bot_wall(text: str) -> bool:
     lower = text.lower()
     return any(marker in lower for marker in _BOT_WALL_MARKERS)
+
+
+def _normalize_job_url(url: str) -> str:
+    """Turn LinkedIn search-result URLs into their public job-detail URL."""
+    parsed = urlparse(url)
+    if "linkedin.com" in parsed.netloc.lower():
+        job_ids = parse_qs(parsed.query).get("currentJobId") or []
+        if job_ids and job_ids[0].isdigit():
+            return f"https://www.linkedin.com/jobs/view/{job_ids[0]}/"
+    return url
 
 
 def _extract_linkedin_metadata(html: str, url: str) -> dict[str, str]:
@@ -160,6 +177,13 @@ def _extract_job_metadata(html: str, url: str) -> dict[str, str]:
 
     linkedin = _extract_linkedin_metadata(html, url)
     if linkedin:
+        description_match = re.search(
+            r'<div[^>]+class=["\'][^"\']*show-more-less-html__markup[^"\']*["\'][^>]*>(.*?)</div>',
+            html,
+            flags=re.I | re.S,
+        )
+        if description_match:
+            linkedin["description"] = _html_to_text(description_match.group(1))[:20000]
         return linkedin
 
     def meta(property_name: str) -> str:
@@ -205,10 +229,15 @@ def _heuristic_job_parse(text: str, url: str | None = None) -> ParsedJob:
         "docker", "kubernetes", "sql", "postgresql", "mongodb", "fastapi",
         "django", "flask", "go", "rust", "c++", "csharp", "c#", ".net",
         "redis", "kafka", "graphql", "rest", "ci/cd", "terraform", "linux",
+        "sql server", "akka", "orleans", "microservices", "event-driven",
+        "streaming", "ai tools",
     ]
     lower = text.lower()
     for k in known:
-        if k in lower:
+        if re.search(
+            rf"(?<![a-z0-9#+]){re.escape(k)}(?![a-z0-9#+])",
+            lower,
+        ):
             skill_hits.append(k)
 
     return ParsedJob(
@@ -246,6 +275,7 @@ class JobAnalyzerAgent(BaseAgent):
         )
 
     async def _fetch_url(self, url: str) -> tuple[str, dict[str, str]]:
+        url = _normalize_job_url(url)
         host = urlparse(url).netloc.replace("www.", "").lower()
         # Known hard-blockers usually return empty shells, but we still attempt
         # the fetch — many ATS pages embed a usable JobPosting description.
@@ -277,6 +307,16 @@ class JobAnalyzerAgent(BaseAgent):
         metadata = _extract_job_metadata(html, url)
         structured_description = metadata.pop("description", "")
         body_text = _html_to_text(html)[:25000]
+
+        # Protected boards sometimes return HTTP 200 with login-page metadata.
+        # Reject that page instead of analyzing it as a requirement-free job.
+        page_identity = " ".join(
+            [metadata.get("title", ""), metadata.get("company", ""), body_text[:1000]]
+        )
+        if any(marker in page_identity.lower() for marker in _LOGIN_PAGE_MARKERS):
+            raise JobFetchBlockedError(
+                self._blocked_message(url, "login or verification page")
+            )
 
         # Prefer the structured JobPosting / OpenGraph description when the
         # rendered body is a bot wall or sparse navigation chrome.

@@ -193,11 +193,14 @@ def _parse_personal_info(preamble: list[str], full_text: str) -> dict[str, str]:
         info["linkedin"] = m.group(0).rstrip(".,;")
     if m := _GITHUB.search(full_text):
         info["github"] = m.group(0).rstrip(".,;")
-    contact_zone = "\n".join(preamble) + "\n" + "\n".join(full_text.splitlines()[-4:])
-    if m := _PHONE.search(contact_zone.replace(_LINKEDIN.pattern, "")):
+    contact_zone = "\n".join(preamble) + "\n" + "\n".join(full_text.splitlines()[-12:])
+    contact_zone = re.sub(r"(?<=\d)\s*-\s*(?=\d)", "-", contact_zone)
+    contact_zone = re.sub(r"(?<=\d)\s+(?=\d)", "", contact_zone)
+    for m in _PHONE.finditer(contact_zone):
         candidate = m.group(0).strip()
         if sum(c.isdigit() for c in candidate) >= 9:
             info["phone"] = candidate
+            break
 
     for line in preamble:
         text = line.strip()
